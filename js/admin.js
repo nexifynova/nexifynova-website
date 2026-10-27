@@ -1,707 +1,1112 @@
 // ============================================================
-// 1. ADMIN LOGIN (SECURE)
+// NEXIFY NOVA — ADMIN PANEL (FULL & FIXED)
 // ============================================================
-window.promptAdmin = async function() {
-    const admin = localStorage.getItem('nexify_admin');
-    if (admin === 'true') {
-        openPageModal('adminPage');
-        loadAdminData();
+
+window.promptAdmin = function () {
+    if (typeof currentUser !== 'undefined' && currentUser && currentUser.role === 'admin') {
+        window.openAdminPanel();
     } else {
-        const password = prompt('Enter admin password:');
-        if (!password) return; // Agar cancel kar de toh ruk jaye
-
-        // Database se password check karein
-        const { data, error } = await window.supabaseClient
-            .from('admin_settings')
-            .select('admin_password')
-            .eq('id', 1)
-            .single();
-
-        if (error) {
-            alert('System error. Please try again.');
-            return;
-        }
-
-        if (password === data.admin_password) {
-            localStorage.setItem('nexify_admin', 'true');
-            openPageModal('adminPage');
-            loadAdminData();
-        } else {
-            alert('Invalid password!');
-        }
+        sessionStorage.setItem('adminRequested', 'true');
+        alert('Admin credentials required. Please sign in with an admin account.');
+        if (typeof openPageModal === 'function') openPageModal('loginPage');
     }
 };
 
-window.logoutAdmin = function() {
-    localStorage.removeItem('nexify_admin');
-};
-
-window.switchTab = function(tab) {
-    document.querySelectorAll('.admin-tabs button').forEach(btn => btn.classList.remove('active'));
-    document.querySelectorAll('#blogTab, #projectsTab, #messagesTab, #clientsTab, #applicationsTab, #settingsTab').forEach(el => el.style.display = 'none');
-    
-    if (tab === 'blog') {
-        document.querySelectorAll('.admin-tabs button')[0].classList.add('active');
-        document.getElementById('blogTab').style.display = 'block';
-        loadAdminBlogs();
-    } else if (tab === 'projects') {
-        document.querySelectorAll('.admin-tabs button')[1].classList.add('active');
-        document.getElementById('projectsTab').style.display = 'block';
-        loadAdminProjects();
-    } else if (tab === 'messages') {
-        document.querySelectorAll('.admin-tabs button')[2].classList.add('active');
-        document.getElementById('messagesTab').style.display = 'block';
-        loadMessages();
-    } else if (tab === 'clients') {
-        document.querySelectorAll('.admin-tabs button')[3].classList.add('active');
-        document.getElementById('clientsTab').style.display = 'block';
-        loadClients();
-    } else if (tab === 'applications') {
-        document.querySelectorAll('.admin-tabs button')[4].classList.add('active');
-        document.getElementById('applicationsTab').style.display = 'block';
-        loadApplications();
-    } else if (tab === 'settings') {
-        document.querySelectorAll('.admin-tabs button')[5].classList.add('active');
-        document.getElementById('settingsTab').style.display = 'block';
-        loadSiteSettingsAdmin();
-    }
-};
-
-function loadAdminData() {
+window.openAdminPanel = async function () {
+    if (typeof openPageModal === 'function') openPageModal('adminPage');
+    await window.updateDashboardStats();
     loadAdminBlogs();
     loadAdminProjects();
+    loadAdminJobs();
+    loadActiveEmployees();
+    loadInactiveEmployees();
     loadMessages();
     loadClients();
     loadApplications();
-    updateDashboardStats();
-}
-
-function updateDashboardStats() {
-    Promise.all([
-        window.supabaseClient.from('projects').select('*', { count: 'exact', head: true }),
-        window.supabaseClient.from('blogs').select('*', { count: 'exact', head: true }),
-        window.supabaseClient.from('messages').select('*', { count: 'exact', head: true }),
-        window.supabaseClient.from('clients').select('*', { count: 'exact', head: true })
-    ]).then(([projects, blogs, messages, clients]) => {
-        document.getElementById('statProjects').innerHTML = '<span>' + (projects.count || 0) + '</span>';
-        document.getElementById('statBlogs').innerHTML = '<span>' + (blogs.count || 0) + '</span>';
-        document.getElementById('statMessages').innerHTML = '<span>' + (messages.count || 0) + '</span>';
-        document.getElementById('statClients').innerHTML = '<span>' + (clients.count || 0) + '</span>';
-    }).catch(err => { console.error('Error fetching stats:', err); });
-}
-
-// ============================================================
-// 2. PROJECTS CRUD
-// ============================================================
-async function loadProjectsFromSupabase() {
-    try {
-        const { data, error } = await window.supabaseClient.from('projects').select('*').order('id', { ascending: false });
-        if (error) { renderProjectsFallback(); return; }
-        renderProjects(data);
-    } catch (err) { renderProjectsFallback(); }
-}
-
-function renderProjects(projects) {
-    const grid = document.getElementById('projectsGrid');
-    if (!projects || projects.length === 0) {
-        grid.innerHTML = `<div class="no-blog-msg" style="grid-column:1/-1;text-align:center;padding:40px;color:var(--text-muted);"><i class="fas fa-folder-open" style="font-size:2rem;display:block;margin-bottom:12px;"></i>No projects yet. Add one from the Admin panel.</div>`;
-        return;
-    }
-    grid.innerHTML = '';
-    projects.forEach(proj => {
-        const card = document.createElement('div');
-        card.className = 'project-card fade-in in-view';
-        card.setAttribute('data-category', proj.category || 'general');
-        card.innerHTML = `
-            <a href="${proj.url || '#'}" target="_blank">
-                <div class="project-image" onclick="event.preventDefault(); openLightbox('${proj.image || 'https://images.pexels.com/photos/3183150/pexels-photo-3183150.jpeg?auto=compress&cs=tinysrgb&w=600'}')">
-                    <img src="${proj.image || 'https://images.pexels.com/photos/3183150/pexels-photo-3183150.jpeg?auto=compress&cs=tinysrgb&w=600'}" alt="${proj.name}" />
-                    <span class="project-badge">Live</span>
-                </div>
-                <div class="project-content">
-                    <div class="p-name">${proj.name}</div>
-                    <div class="p-desc">${proj.description || ''}</div>
-                    <div class="p-url">${proj.url ? proj.url.replace('https://','') : ''}</div>
-                    <span class="p-link">Visit Project <i class="fas fa-arrow-right"></i></span>
-                </div>
-            </a>
-        `;
-        grid.appendChild(card);
-    });
-}
-
-function renderProjectsFallback() {
-    const projects = JSON.parse(localStorage.getItem('nexify_projects') || '[]');
-    renderProjects(projects);
-}
-
-window.saveProject = async function() {
-    const editId = document.getElementById('projEditId').value;
-    if (editId) { updateProjectInSupabase(); return; }
-    const name = document.getElementById('projName').value.trim();
-    const desc = document.getElementById('projDesc').value.trim();
-    const url = document.getElementById('projUrl').value.trim();
-    const category = document.getElementById('projCategory').value.trim() || 'general';
-    const image = document.getElementById('projImageUrl').value || 'https://images.pexels.com/photos/3183150/pexels-photo-3183150.jpeg?auto=compress&cs=tinysrgb&w=600';
-
-    if (!name || !desc || !url) { alert('Please fill in Name, Description and URL.'); return; }
-    try {
-        const { error } = await window.supabaseClient.from('projects').insert([{ name, description: desc, url, category, image }]);
-        if (error) { alert('Error saving project: ' + error.message); return; }
-        resetProjectForm(); loadAdminProjects(); loadProjectsFromSupabase(); updateDashboardStats();
-        alert('✅ Project added successfully!');
-    } catch (err) { alert('Error saving project.'); }
+    loadSettings();
+    loadPaymentMethods();
+    buildNavControlList();
 };
 
-function resetProjectForm() {
-    document.getElementById('projName').value = '';
-    document.getElementById('projDesc').value = '';
-    document.getElementById('projUrl').value = '';
-    document.getElementById('projCategory').value = '';
-    document.getElementById('projImageFile').value = '';
-    document.getElementById('projImagePreview').style.display = 'none';
-    document.getElementById('projImageUrl').value = '';
-    document.getElementById('projEditId').value = '';
-    const btn = document.querySelector('#projectsTab .btn-primary');
-    btn.innerHTML = '<i class="fas fa-save"></i> Save Project';
-    btn.onclick = function() { saveProject(); };
-}
-
-async function updateProjectInSupabase() {
-    const id = parseInt(document.getElementById('projEditId').value);
-    if (!id) return;
-    const name = document.getElementById('projName').value.trim();
-    const desc = document.getElementById('projDesc').value.trim();
-    const url = document.getElementById('projUrl').value.trim();
-    const category = document.getElementById('projCategory').value.trim() || 'general';
-    const image = document.getElementById('projImageUrl').value || 'https://images.pexels.com/photos/3183150/pexels-photo-3183150.jpeg?auto=compress&cs=tinysrgb&w=600';
-
-    if (!name || !desc || !url) { alert('Please fill in Name, Description and URL.'); return; }
-    try {
-        const { error } = await window.supabaseClient.from('projects').update({ name, description: desc, url, category, image }).eq('id', id);
-        if (error) { alert('Error updating project: ' + error.message); return; }
-        resetProjectForm(); loadAdminProjects(); loadProjectsFromSupabase(); updateDashboardStats();
-        alert('✅ Project updated successfully!');
-    } catch (err) { alert('Error updating project.'); }
-}
-
-function editProject(id) {
-    window.supabaseClient.from('projects').select('*').eq('id', id).single().then(({ data: proj, error }) => {
-        if (error) { alert('Error fetching project: ' + error.message); return; }
-        document.getElementById('projName').value = proj.name || '';
-        document.getElementById('projDesc').value = proj.description || '';
-        document.getElementById('projUrl').value = proj.url || '';
-        document.getElementById('projCategory').value = proj.category || '';
-        document.getElementById('projImageUrl').value = proj.image || '';
-        const preview = document.getElementById('projImagePreview');
-        if (proj.image) { preview.src = proj.image; preview.style.display = 'block'; } else { preview.style.display = 'none'; }
-        document.getElementById('projEditId').value = proj.id;
-        const btn = document.querySelector('#projectsTab .btn-primary');
-        btn.innerHTML = '<i class="fas fa-edit"></i> Update Project';
-        btn.onclick = function() { saveProject(); };
-        document.querySelector('#projectsTab .admin-project-form').scrollIntoView({ behavior: 'smooth' });
+window.logoutAdmin = function () {
+    sessionStorage.removeItem('adminRequested');
+    ['adminManageOrdersPage', 'employeeDetailPage', 'chatModal', 'invoiceModal'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.style.display = 'none';
     });
-}
-
-window.deleteProject = async function(id) {
-    if (!confirm('Delete this project?')) return;
-    try {
-        const { error } = await window.supabaseClient.from('projects').delete().eq('id', id);
-        if (error) { alert('Error deleting project: ' + error.message); return; }
-        loadAdminProjects(); loadProjectsFromSupabase(); updateDashboardStats();
-        alert('✅ Project deleted!');
-    } catch (err) { alert('Error deleting project.'); }
-};
-
-function loadAdminProjects() {
-    const list = document.getElementById('adminProjectsList');
-    window.supabaseClient.from('projects').select('*').order('id', { ascending: false }).then(({ data, error }) => {
-        if (error) { list.innerHTML = '<p style="color:var(--text-muted);text-align:center;padding:20px;">Error loading projects.</p>'; return; }
-        if (!data || data.length === 0) { list.innerHTML = '<p style="color:var(--text-muted);text-align:center;padding:20px;">No projects yet.</p>'; return; }
-        list.innerHTML = '';
-        data.forEach(proj => {
-            list.innerHTML += `
-                <div class="admin-item">
-                    <div class="item-content"><strong>${proj.name}</strong><small>${proj.url || ''} · ${proj.category || 'general'}</small></div>
-                    <div class="item-actions">
-                        <button class="icon-btn profile-btn" onclick="editProject(${proj.id})" title="Edit"><i class="fas fa-edit"></i></button>
-                        <button class="icon-btn delete-btn" onclick="deleteProject(${proj.id})" title="Delete"><i class="fas fa-trash-alt"></i></button>
-                    </div>
-                </div>`;
-        });
-    });
-}
-
-// ============================================================
-// 3. BLOGS CRUD
-// ============================================================
-async function loadBlogsFromSupabase() {
-    try {
-        const { data, error } = await window.supabaseClient.from('blogs').select('*').order('id', { ascending: false });
-        if (error) { renderBlogsFallback(); return; }
-        renderBlogs(data);
-    } catch (err) { renderBlogsFallback(); }
-}
-
-function renderBlogs(blogs) {
-    const grid = document.getElementById('blogGrid');
-    if (!blogs || blogs.length === 0) { grid.innerHTML = `<div class="no-blog-msg">No blog posts yet. Check back soon!</div>`; return; }
-    grid.innerHTML = '';
-    blogs.forEach(blog => {
-        const fallbackImage = 'https://images.pexels.com/photos/1181244/pexels-photo-1181244.jpeg?auto=compress&cs=tinysrgb&w=600';
-        const imageSrc = (blog.image && blog.image.trim() !== '') ? blog.image : fallbackImage;
-        grid.innerHTML += `
-            <div class="blog-card fade-in in-view">
-                <a href="#" onclick="event.preventDefault(); openBlogArticle(${blog.id})">
-                    <div class="blog-image"><img src="${imageSrc}" alt="${blog.title}" /><span class="blog-category">${blog.category || 'General'}</span></div>
-                    <div class="blog-content">
-                        <div class="blog-meta"><span><i class="far fa-calendar-alt"></i> ${blog.date || 'Recent'}</span><span><i class="far fa-clock"></i> 4 min read</span></div>
-                        <h3 class="blog-title">${blog.title}</h3>
-                        <p class="blog-excerpt">${blog.content.substring(0, 120)}${blog.content.length > 120 ? '...' : ''}</p>
-                        <span class="blog-link">Read More <i class="fas fa-arrow-right"></i></span>
-                    </div>
-                </a>
-            </div>`;
-    });
-}
-
-function renderBlogsFallback() {
-    const blogs = JSON.parse(localStorage.getItem('nexify_blogs') || '[]');
-    renderBlogs(blogs);
-}
-
-window.openBlogArticle = function(id) {
-    window.supabaseClient.from('blogs').select('*').eq('id', id).single().then(({ data: blog, error }) => {
-        if (error) { alert('Error loading blog: ' + error.message); return; }
-        const fallbackImage = 'https://images.pexels.com/photos/1181244/pexels-photo-1181244.jpeg?auto=compress&cs=tinysrgb&w=1260&h=750&dpr=2';
-        const imageSrc = (blog.image && blog.image.trim() !== '') ? blog.image : fallbackImage;
-        document.getElementById('blogArticleHeroImage').src = imageSrc;
-        document.getElementById('blogArticleTitle').innerHTML = blog.title;
-        document.getElementById('blogArticleDate').innerHTML = blog.date + ' | ' + blog.category;
-        document.getElementById('blogArticleContent').innerHTML = blog.content;
-        openPageModal('blogArticlePage');
-    });
-};
-
-window.saveBlogPost = async function() {
-    const editId = document.getElementById('blogEditId').value;
-    if (editId) { updateBlogPostInSupabase(); return; }
-    const title = document.getElementById('blogTitle').value.trim();
-    const content = document.getElementById('blogContent').value.trim();
-    const category = document.getElementById('blogCategory').value.trim() || 'General';
-    const image = document.getElementById('blogImageUrl').value || document.getElementById('blogImage').value.trim() || 'https://images.pexels.com/photos/1181244/pexels-photo-1181244.jpeg?auto=compress&cs=tinysrgb&w=600';
-
-    if (!title || !content) { alert('Please fill in Title and Content.'); return; }
-    try {
-        const { error } = await window.supabaseClient.from('blogs').insert([{ title, content, category, image, date: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) }]);
-        if (error) { alert('Error saving blog: ' + error.message); return; }
-        resetBlogForm(); loadAdminBlogs(); loadBlogsFromSupabase(); updateDashboardStats();
-        alert('✅ Blog post published!');
-    } catch (err) { alert('Error saving blog post.'); }
-};
-
-async function updateBlogPostInSupabase() {
-    const id = parseInt(document.getElementById('blogEditId').value);
-    if (!id) return;
-    const title = document.getElementById('blogTitle').value.trim();
-    const content = document.getElementById('blogContent').value.trim();
-    const category = document.getElementById('blogCategory').value.trim() || 'General';
-    const image = document.getElementById('blogImageUrl').value || document.getElementById('blogImage').value.trim() || 'https://images.pexels.com/photos/1181244/pexels-photo-1181244.jpeg?auto=compress&cs=tinysrgb&w=600';
-
-    if (!title || !content) { alert('Please fill in Title and Content.'); return; }
-    try {
-        const { error } = await window.supabaseClient.from('blogs').update({ title, content, category, image }).eq('id', id);
-        if (error) { alert('Error updating blog: ' + error.message); return; }
-        resetBlogForm(); loadAdminBlogs(); loadBlogsFromSupabase(); updateDashboardStats();
-        alert('✅ Blog post updated!');
-    } catch (err) { alert('Error updating blog post.'); }
-}
-
-function editBlogPost(id) {
-    window.supabaseClient.from('blogs').select('*').eq('id', id).single().then(({ data: blog, error }) => {
-        if (error) { alert('Error fetching blog: ' + error.message); return; }
-        document.getElementById('blogTitle').value = blog.title || '';
-        document.getElementById('blogContent').value = blog.content || '';
-        document.getElementById('blogCategory').value = blog.category || '';
-        document.getElementById('blogImage').value = blog.image || '';
-        document.getElementById('blogImageUrl').value = blog.image || '';
-        const preview = document.getElementById('blogImagePreview');
-        if (blog.image) { preview.src = blog.image; preview.style.display = 'block'; } else { preview.style.display = 'none'; }
-        document.getElementById('blogEditId').value = blog.id;
-        const btn = document.querySelector('#blogTab .btn-primary');
-        btn.innerHTML = '<i class="fas fa-edit"></i> Update Post';
-        btn.onclick = function() { saveBlogPost(); };
-        document.querySelector('#blogTab .admin-project-form').scrollIntoView({ behavior: 'smooth' });
-    });
-}
-
-function resetBlogForm() {
-    document.getElementById('blogTitle').value = '';
-    document.getElementById('blogContent').value = '';
-    document.getElementById('blogCategory').value = '';
-    document.getElementById('blogImage').value = '';
-    document.getElementById('blogImageFile').value = '';
-    document.getElementById('blogImageUrl').value = '';
-    document.getElementById('blogImagePreview').style.display = 'none';
-    document.getElementById('blogEditId').value = '';
-    const btn = document.querySelector('#blogTab .btn-primary');
-    btn.innerHTML = '<i class="fas fa-save"></i> Publish Post';
-    btn.onclick = function() { saveBlogPost(); };
-}
-
-window.deleteBlogPost = async function(id) {
-    if (!confirm('Delete this blog post?')) return;
-    try {
-        const { error } = await window.supabaseClient.from('blogs').delete().eq('id', id);
-        if (error) { alert('Error deleting blog: ' + error.message); return; }
-        loadAdminBlogs(); loadBlogsFromSupabase(); updateDashboardStats();
-        alert('✅ Blog post deleted!');
-    } catch (err) { alert('Error deleting blog post.'); }
-};
-
-function loadAdminBlogs() {
-    const list = document.getElementById('adminBlogList');
-    window.supabaseClient.from('blogs').select('*').order('id', { ascending: false }).then(({ data, error }) => {
-        if (error) { list.innerHTML = '<p style="color:var(--text-muted);text-align:center;padding:20px;">Error loading blogs.</p>'; return; }
-        if (!data || data.length === 0) { list.innerHTML = '<p style="color:var(--text-muted);text-align:center;padding:20px;">No blog posts yet.</p>'; return; }
-        list.innerHTML = '';
-        data.forEach(blog => {
-            list.innerHTML += `
-                <div class="admin-item">
-                    <div class="item-content">
-                        <strong>${blog.title}</strong>
-                        <small><i class="far fa-calendar-alt"></i> ${blog.date || 'Recent'} · ${blog.category || 'General'}</small>
-                        <p>${blog.content.substring(0, 120)}${blog.content.length > 120 ? '...' : ''}</p>
-                    </div>
-                    <div class="item-actions">
-                        <button class="icon-btn profile-btn" onclick="editBlogPost(${blog.id})" title="Edit"><i class="fas fa-edit"></i></button>
-                        <button class="icon-btn delete-btn" onclick="deleteBlogPost(${blog.id})" title="Delete"><i class="fas fa-trash-alt"></i></button>
-                    </div>
-                </div>`;
-        });
-    });
-}
-
-// ============================================================
-// 4. MESSAGES CRUD
-// ============================================================
-let allMessages = [];
-
-function loadMessages() {
-    window.supabaseClient.from('messages').select('*').order('id', { ascending: false }).then(({ data, error }) => {
-        if (error) { document.getElementById('inquiryList').innerHTML = '<p style="color:var(--text-muted);text-align:center;padding:20px;">Error loading messages.</p>'; return; }
-        allMessages = data || [];
-        filterMessages();
-    });
-}
-
-function filterMessages() {
-    const from = document.getElementById('msgFrom').value;
-    const to = document.getElementById('msgTo').value;
-    let filtered = allMessages;
-    if (from) {
-        const fromDate = new Date(from);
-        filtered = filtered.filter(m => new Date(m.date) >= fromDate);
-    }
-    if (to) {
-        const toDate = new Date(to);
-        toDate.setHours(23, 59, 59);
-        filtered = filtered.filter(m => new Date(m.date) <= toDate);
-    }
-    renderFilteredMessages(filtered);
-}
-
-function resetMessageFilter() {
-    document.getElementById('msgFrom').value = '';
-    document.getElementById('msgTo').value = '';
-    renderFilteredMessages(allMessages);
-}
-
-function renderFilteredMessages(messages) {
-    const list = document.getElementById('inquiryList');
-    if (!messages || messages.length === 0) { list.innerHTML = '<p style="color:var(--text-muted);text-align:center;padding:20px;">No messages.</p>'; return; }
-    list.innerHTML = '';
-    messages.forEach(msg => {
-        list.innerHTML += `
-            <div class="admin-item">
-                <div class="item-content">
-                    <strong>${msg.name}</strong>
-                    <small><i class="fas fa-envelope"></i> ${msg.email} · ${msg.phone || 'N/A'}</small>
-                    <p>${msg.message}</p>
-                    <small style="color:#999;">${msg.date}</small>
-                </div>
-                <div class="item-actions">
-                    <button class="icon-btn delete-btn" onclick="deleteMessage(${msg.id})" title="Delete"><i class="fas fa-trash-alt"></i></button>
-                </div>
-            </div>`;
-    });
-}
-
-window.deleteMessage = async function(id) {
-    if (!confirm('Delete this message?')) return;
-    try {
-        const { error } = await window.supabaseClient.from('messages').delete().eq('id', id);
-        if (error) { alert('Error deleting message: ' + error.message); return; }
-        loadMessages(); updateDashboardStats();
-        alert('✅ Message deleted!');
-    } catch (err) { alert('Error deleting message.'); }
-};
-
-// ============================================================
-// 5. CLIENTS CRUD
-// ============================================================
-function loadClients() {
-    const list = document.getElementById('clientsList');
-    window.supabaseClient.from('clients').select('*').order('id', { ascending: false }).then(({ data, error }) => {
-        if (error) { list.innerHTML = '<p style="color:var(--text-muted);text-align:center;padding:20px;">Error loading clients.</p>'; return; }
-        if (!data || data.length === 0) { list.innerHTML = '<p style="color:var(--text-muted);text-align:center;padding:20px;">No registered clients.</p>'; return; }
-        list.innerHTML = '';
-        data.forEach(client => {
-            list.innerHTML += `
-                <div class="admin-item">
-                    <div class="item-content">
-                        <strong>${client.name}</strong>
-                        <small><i class="fas fa-envelope"></i> ${client.email}</small>
-                        <small style="display:block;color:#999;">Registered: ${client.date || 'N/A'}</small>
-                    </div>
-                    <div class="item-actions">
-                        <button class="icon-btn profile-btn" onclick="viewClientProfile(${client.id})" title="View Profile"><i class="fas fa-id-card"></i></button>
-                        <button class="icon-btn delete-btn" onclick="deleteClient(${client.id})" title="Delete Client"><i class="fas fa-user-slash"></i></button>
-                    </div>
-                </div>`;
-        });
-    });
-}
-
-window.deleteClient = async function(id) {
-    if (!confirm('Delete this client permanently?')) return;
-    try {
-        const { error } = await window.supabaseClient.from('clients').delete().eq('id', id);
-        if (error) { alert('Error deleting client: ' + error.message); return; }
-        if (currentUser && currentUser.id === id) { logoutUser(); }
-        loadClients(); updateDashboardStats();
-        alert('✅ Client deleted successfully.');
-    } catch (err) { alert('Error deleting client.'); }
-};
-
-window.viewClientProfile = function(id) {
-    window.supabaseClient.from('clients').select('*').eq('id', id).single().then(({ data: client, error }) => {
-        if (error || !client) { alert('Client not found.'); return; }
-        document.getElementById('clientProfileName').textContent = client.name || '—';
-        document.getElementById('clientProfileEmail').textContent = client.email || '—';
-        document.getElementById('cpPhone').textContent = client.phone || '—';
-        document.getElementById('cpCity').textContent = client.city || '—';
-        document.getElementById('cpBusiness').textContent = client.business || '—';
-        document.getElementById('cpBizType').textContent = client.biz_type || '—';
-        document.getElementById('cpDate').textContent = client.date || '—';
-        document.getElementById('clientProfileModal').style.display = 'flex';
-        document.body.style.overflow = 'hidden';
-    });
-};
-
-function closeClientProfile() {
-    document.getElementById('clientProfileModal').style.display = 'none';
     document.body.style.overflow = 'auto';
-}
-
-// ============================================================
-// 6. JOB APPLICATIONS
-// ============================================================
-function loadApplications() {
-    const list = document.getElementById('applicationsList');
-    list.innerHTML = '<p style="text-align:center;">Loading...</p>';
-    
-    window.supabaseClient.from('job_applications').select('*').order('id', { ascending: false }).then(({ data, error }) => {
-        if (error) { list.innerHTML = '<p style="color:red;text-align:center;">Error loading data.</p>'; return; }
-        if (!data || data.length === 0) { list.innerHTML = '<p style="text-align:center;color:var(--text-muted);">No applications yet.</p>'; return; }
-        
-        list.innerHTML = '';
-        data.forEach(app => {
-            list.innerHTML += `
-                <div class="admin-item">
-                    <div class="item-content">
-                        <strong>${app.name} <span style="color:var(--accent-gold);font-size:0.8rem;">(${app.position})</span></strong>
-                        <small><i class="fas fa-envelope"></i> ${app.email} | <i class="fas fa-phone"></i> ${app.phone || 'N/A'}</small>
-                        <small style="display:block; color:#999;">Applied: ${app.date}</small>
-                    </div>
-                    <div class="item-actions">
-                        <a href="${app.cv_url}" target="_blank" class="icon-btn profile-btn" title="Download CV" style="text-decoration:none;"><i class="fas fa-file-pdf"></i></a>
-                        <button class="icon-btn delete-btn" onclick="deleteApplication(${app.id})" title="Delete"><i class="fas fa-trash-alt"></i></button>
-                    </div>
-                </div>`;
-        });
-    });
-}
-
-window.deleteApplication = async function(id) {
-    if (!confirm('Delete this application?')) return;
-    await window.supabaseClient.from('job_applications').delete().eq('id', id);
-    loadApplications();
+    try { window.supabaseClient.auth.signOut(); } catch (e) {}
 };
 
-// ============================================================
-// 7. SITE SETTINGS (WITH DRAG & DROP & CONTACT INFO)
-// ============================================================
-const defaultNavs = [
-    { id: 'nav-home', label: 'Home' },
-    { id: 'nav-ceo', label: 'CEO' },
-    { id: 'nav-vision', label: 'Vision' },
-    { id: 'nav-team', label: 'Team' },
-    { id: 'nav-career', label: 'Careers' },
-    { id: 'nav-admin', label: 'Admin' },       
-    { id: 'nav-contact', label: 'Contact' },
-    { id: 'nav-services', label: 'Services' }, 
-    { id: 'nav-showcase', label: 'Solutions' },
-    { id: 'nav-projects', label: 'Projects' }, 
-    { id: 'nav-testimonials', label: 'Testimonials' }, 
-    { id: 'nav-blog', label: 'Blog' }          
-];
-
-function loadSiteSettingsAdmin() {
-    const list = document.getElementById('navControlList');
-    list.innerHTML = '';
-
-    if (!document.getElementById('sortablejs')) {
-        const script = document.createElement('script');
-        script.id = 'sortablejs';
-        script.src = 'https://cdn.jsdelivr.net/npm/sortablejs@latest/Sortable.min.js';
-        document.body.appendChild(script);
+window.supabaseClient.auth.onAuthStateChange((event, session) => {
+    if (session) {
+        setTimeout(async () => {
+            if (sessionStorage.getItem('adminRequested') === 'true') {
+                const { data } = await window.supabaseClient.from('profiles').select('role').eq('id', session.user.id).maybeSingle();
+                if (data && data.role === 'admin') {
+                    sessionStorage.removeItem('adminRequested');
+                    window.openAdminPanel();
+                } else {
+                    sessionStorage.removeItem('adminRequested');
+                }
+            }
+        }, 400);
     }
+});
 
-    window.supabaseClient.from('site_settings').select('*').eq('id', 1).single().then(({ data }) => {
-        const hiddenNavs = data?.nav_items || [];
-        const hiddenSecs = data?.hidden_sections || [];
-        const savedOrder = data?.nav_order || defaultNavs.map(n => n.id);
-        
-        // Naya: Contact Info fetch karein
-        const contactInfo = data?.contact_info || {};
+window.switchTab = function (tab) {
+    const tabs = document.querySelectorAll('#adminPage .admin-tabs button');
+    tabs.forEach(t => t.classList.remove('active'));
 
-        let sortedNavs = [...defaultNavs].sort((a, b) => {
-            return savedOrder.indexOf(a.id) - savedOrder.indexOf(b.id);
-        });
-
-        sortedNavs.forEach(nav => {
-            const isChecked = hiddenNavs.includes(nav.id) ? 'checked' : '';
-            list.innerHTML += `
-                <div class="sortable-item" data-id="${nav.id}" style="display:flex; align-items:center; justify-content:space-between; background:var(--bg-card); padding:12px; border-radius:8px; border:1px solid var(--border-subtle); cursor:grab; user-select:none;">
-                    <div style="display:flex; align-items:center; gap:10px;">
-                        <i class="fas fa-grip-vertical" style="color:var(--text-muted);"></i>
-                        <span style="font-weight:600;">${nav.label}</span>
-                    </div>
-                    <label style="display:flex; align-items:center; gap:8px; margin:0; cursor:pointer;">
-                        <input type="checkbox" value="${nav.id}" class="nav-hide-checkbox" ${isChecked} /> Hide
-                    </label>
-                </div>`;
-        });
-
-        setTimeout(() => {
-            if (typeof Sortable !== 'undefined') {
-                new Sortable(list, {
-                    animation: 150,
-                    ghostClass: 'sortable-ghost',
-                    onEnd: function() {
-                        saveNavOrder();
-                    }
-                });
-            }
-        }, 500);
-
-        document.getElementById('toggleTestimonials').checked = hiddenSecs.includes('testimonials');
-        document.getElementById('toggleShowcase').checked = hiddenSecs.includes('showcase');
-
-        // Contact info inputs fill karein
-        document.getElementById('set-address').value = contactInfo.address || '';
-        document.getElementById('set-phone1').value = contactInfo.phone1 || '';
-        document.getElementById('set-phone2').value = contactInfo.phone2 || '';
-        document.getElementById('set-email1').value = contactInfo.email1 || '';
-        document.getElementById('set-email2').value = contactInfo.email2 || '';
-        document.getElementById('set-website').value = contactInfo.website || '';
+    const allTabIds = [
+        'blogTab', 'projectsTab', 'jobsTab', 'employeesTab', 
+        'messagesTab', 'clientsTab', 'applicationsTab', 
+        'settingsTab', 'paymentsTab'
+    ];
+    allTabIds.forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.style.display = 'none';
     });
-}
 
-async function saveNavOrder() {
-    const orderedIds = Array.from(document.querySelectorAll('.sortable-item')).map(item => item.dataset.id);
-    await window.supabaseClient.from('site_settings').update({ nav_order: orderedIds }).eq('id', 1);
-}
-
-window.saveSiteSettings = async function() {
-    const hiddenNavs = Array.from(document.querySelectorAll('.nav-hide-checkbox:checked')).map(cb => cb.value);
-    const hiddenSecs = [];
-    if (document.getElementById('toggleTestimonials').checked) hiddenSecs.push('testimonials');
-    if (document.getElementById('toggleShowcase').checked) hiddenSecs.push('showcase');
-
-    const orderedIds = Array.from(document.querySelectorAll('.sortable-item')).map(item => item.dataset.id);
-
-    // Naya: Contact Info save karein
-    const contactInfo = {
-        address: document.getElementById('set-address').value,
-        phone1: document.getElementById('set-phone1').value,
-        phone2: document.getElementById('set-phone2').value,
-        email1: document.getElementById('set-email1').value,
-        email2: document.getElementById('set-email2').value,
-        website: document.getElementById('set-website').value
+    const map = {
+        blog: 'blogTab', projects: 'projectsTab', jobs: 'jobsTab',
+        employees: 'employeesTab', messages: 'messagesTab',
+        clients: 'clientsTab', applications: 'applicationsTab',
+        settings: 'settingsTab', payments: 'paymentsTab'
     };
+    const target = document.getElementById(map[tab]);
+    if (target) target.style.display = 'block';
 
-    const { error } = await window.supabaseClient.from('site_settings').update({
-        nav_items: hiddenNavs,
-        hidden_sections: hiddenSecs,
-        nav_order: orderedIds,
-        contact_info: contactInfo
-    }).eq('id', 1);
-
-    if (error) { alert('Error saving: ' + error.message); return; }
-    alert('✅ Settings saved! Page will reload to apply changes.');
-    window.location.reload();
+    tabs.forEach(btn => {
+        if (btn.getAttribute('onclick') && btn.getAttribute('onclick').includes(`'${tab}'`)) {
+            btn.classList.add('active');
+        }
+    });
 };
 
-// ============================================================
-// 8. IMAGE PREVIEW & COMPRESSION
-// ============================================================
-function compressImage(file, callback) {
-    const reader = new FileReader();
-    reader.onload = function(e) {
-        const img = new Image();
-        img.onload = function() {
-            const canvas = document.createElement('canvas');
-            const MAX_WIDTH = 800;
-            const MAX_HEIGHT = 800;
-            let width = img.width;
-            let height = img.height;
+window.switchEmployeeView = function (view) {
+    const btnActive = document.getElementById('btn-active-emp');
+    const btnInactive = document.getElementById('btn-inactive-emp');
+    const listActive = document.getElementById('activeEmployeesList');
+    const listInactive = document.getElementById('inactiveEmployeesList');
+    
+    if (view === 'active') {
+        if (btnActive) btnActive.classList.add('active');
+        if (btnInactive) btnInactive.classList.remove('active');
+        if (listActive) listActive.style.display = 'block';
+        if (listInactive) listInactive.style.display = 'none';
+    } else {
+        if (btnInactive) btnInactive.classList.add('active');
+        if (btnActive) btnActive.classList.remove('active');
+        if (listActive) listActive.style.display = 'none';
+        if (listInactive) listInactive.style.display = 'block';
+    }
+};
 
-            if (width > height) {
-                if (width > MAX_WIDTH) { height *= MAX_WIDTH / width; width = MAX_WIDTH; }
-            } else {
-                if (height > MAX_HEIGHT) { width *= MAX_HEIGHT / height; height = MAX_HEIGHT; }
-            }
-            canvas.width = width;
-            canvas.height = height;
-            const ctx = canvas.getContext('2d');
-            ctx.drawImage(img, 0, 0, width, height);
-            callback(canvas.toDataURL('image/jpeg', 0.7));
-        };
-        img.src = e.target.result;
+window.switchEmpDetailTab = function (tab) {
+    const tabs = document.querySelectorAll('#employeeDetailPage .admin-tabs button');
+    tabs.forEach(t => t.classList.remove('active'));
+    const infoTab = document.getElementById('empDetailInfoTab');
+    const ordersTab = document.getElementById('empDetailOrdersTab');
+    
+    if (tab === 'info') {
+        if (tabs[0]) tabs[0].classList.add('active');
+        if (infoTab) infoTab.style.display = 'block';
+        if (ordersTab) ordersTab.style.display = 'none';
+    } else {
+        if (tabs[1]) tabs[1].classList.add('active');
+        if (infoTab) infoTab.style.display = 'none';
+        if (ordersTab) ordersTab.style.display = 'block';
+    }
+};
+
+window.updateDashboardStats = async function () {
+    try {
+        const [p, b, m, c] = await Promise.all([
+            window.supabaseClient.from('projects').select('*', { count: 'exact', head: true }),
+            window.supabaseClient.from('blogs').select('*', { count: 'exact', head: true }),
+            window.supabaseClient.from('messages').select('*', { count: 'exact', head: true }),
+            window.supabaseClient.from('profiles').select('*', { count: 'exact', head: true }).eq('role', 'client')
+        ]);
+        const setStat = (id, val) => { const el = document.querySelector(`#${id} span`); if (el) el.textContent = val || 0; };
+        setStat('statProjects', p.count);
+        setStat('statBlogs', b.count);
+        setStat('statMessages', m.count);
+        setStat('statClients', c.count);
+    } catch (err) { console.error('Stats error:', err); }
+};
+
+window.loadBlogsFromSupabase = async function () {
+    const grid = document.getElementById('blogGrid');
+    if (!grid) return;
+    grid.innerHTML = '<p style="text-align:center; color:var(--text-muted);">Loading posts...</p>';
+    try {
+        const { data, error } = await window.supabaseClient.from('blogs').select('*').order('id', { ascending: false }).limit(6);
+        if (error) throw error;
+        if (!data || data.length === 0) { grid.innerHTML = '<p style="text-align:center; color:var(--text-muted);">No blog posts yet.</p>'; return; }
+        
+        // HTML FIX: Added <div class="blog-image"> and <div class="blog-content"> wrappers
+        grid.innerHTML = data.map(b => `
+            <div class="blog-card fade-in in-view">
+                <div class="blog-image">
+                    <img src="${b.image || 'https://images.pexels.com/photos/3184292/pexels-photo-3184292.jpeg?auto=compress&cs=tinysrgb&w=800'}" alt="${b.title}" onerror="this.src='https://images.pexels.com/photos/3184292/pexels-photo-3184292.jpeg?auto=compress&cs=tinysrgb&w=800'" />
+                    <span class="blog-category">${b.category || 'Insight'}</span>
+                </div>
+                <div class="blog-content">
+                    <h3 class="blog-title">${b.title}</h3>
+                    <p class="blog-excerpt">${(b.content || '').substring(0, 120)}${(b.content || '').length > 120 ? '...' : ''}</p>
+                    <button class="btn btn-outline" onclick="openBlogArticle(${b.id})" style="padding:8px 16px; font-size:0.85rem;">Read More <i class="fas fa-arrow-right"></i></button>
+                </div>
+            </div>
+        `).join('');
+    } catch (err) {
+        console.error('Load blogs error:', err);
+        grid.innerHTML = '<p style="text-align:center; color:var(--text-muted);">Could not load posts.</p>';
+    }
+};
+
+window.openBlogArticle = async function (id) {
+    try {
+        const { data, error } = await window.supabaseClient.from('blogs').select('*').eq('id', id).maybeSingle();
+        if (error || !data) { alert('Article not found.'); return; }
+        document.getElementById('blogArticleTitle').textContent = data.title;
+        document.getElementById('blogArticleDate').textContent = data.date || new Date().toLocaleDateString();
+        document.getElementById('blogArticleContent').textContent = data.content;
+        const heroImg = document.getElementById('blogArticleHeroImage');
+        if (heroImg) heroImg.src = data.image || 'https://images.pexels.com/photos/3184292/pexels-photo-3184292.jpeg?auto=compress&cs=tinysrgb&w=1260';
+        openPageModal('blogArticlePage');
+    } catch (err) { alert('Error: ' + err.message); }
+};
+
+async function loadAdminBlogs() {
+    const list = document.getElementById('adminBlogList');
+    if (!list) return;
+    list.innerHTML = '<p style="text-align:center;">Loading...</p>';
+    const { data, error } = await window.supabaseClient.from('blogs').select('*').order('id', { ascending: false });
+    if (error) { list.innerHTML = '<p style="color:red;">Error loading blogs.</p>'; return; }
+    if (!data || data.length === 0) { list.innerHTML = '<p style="color:var(--text-muted); text-align:center;">No blog posts yet.</p>'; return; }
+    list.innerHTML = data.map(b => `
+        <div class="admin-item">
+            <div class="item-content">
+                <strong>${b.title}</strong>
+                <small>${b.category || 'Uncategorized'} • ${b.date || ''}</small>
+            </div>
+            <div class="item-actions">
+                <button class="icon-btn edit-btn" onclick="editBlogPost(${b.id})" title="Edit"><i class="fas fa-edit"></i></button>
+                <button class="icon-btn delete-btn" onclick="deleteBlogPost(${b.id})" title="Delete"><i class="fas fa-trash"></i></button>
+            </div>
+        </div>
+    `).join('');
+}
+
+window.saveBlogPost = async function () {
+    const title = document.getElementById('blogTitle').value.trim();
+    const content = document.getElementById('blogContent').value.trim();
+    const category = document.getElementById('blogCategory').value.trim();
+    const imageUrlInput = document.getElementById('blogImage').value.trim();
+    const imageUrlHidden = document.getElementById('blogImageUrl').value;
+    const editId = document.getElementById('blogEditId').value;
+    if (!title || !content) { alert('Title and content are required.'); return; }
+    const image = imageUrlHidden || imageUrlInput || '';
+
+    const payload = { title, content, category: category || 'Insight', image, date: new Date().toLocaleDateString() };
+
+    try {
+        if (editId) {
+            const { error } = await window.supabaseClient.from('blogs').update(payload).eq('id', editId);
+            if (error) throw error;
+            alert('✅ Blog post updated!');
+        } else {
+            const { error } = await window.supabaseClient.from('blogs').insert([payload]);
+            if (error) throw error;
+            alert('✅ Blog post published!');
+        }
+        resetBlogForm();
+        loadAdminBlogs();
+        window.loadBlogsFromSupabase();
+        window.updateDashboardStats();
+    } catch (err) { alert('Error: ' + err.message); }
+};
+
+window.resetBlogForm = function () {
+    ['blogTitle', 'blogContent', 'blogCategory', 'blogImage', 'blogImageUrl', 'blogEditId'].forEach(id => {
+        const el = document.getElementById(id); if (el) el.value = '';
+    });
+    const prev = document.getElementById('blogImagePreview');
+    if (prev) { prev.src = ''; prev.style.display = 'none'; }
+    const file = document.getElementById('blogImageFile'); if (file) file.value = '';
+};
+
+window.previewBlogImage = function (event) {
+    const file = event.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (e) => {
+        const prev = document.getElementById('blogImagePreview');
+        if (prev) { prev.src = e.target.result; prev.style.display = 'block'; }
+        document.getElementById('blogImageUrl').value = e.target.result;
     };
     reader.readAsDataURL(file);
+};
+
+window.editBlogPost = async function (id) {
+    const { data, error } = await window.supabaseClient.from('blogs').select('*').eq('id', id).maybeSingle();
+    if (error || !data) { alert('Could not load post.'); return; }
+    document.getElementById('blogTitle').value = data.title || '';
+    document.getElementById('blogContent').value = data.content || '';
+    document.getElementById('blogCategory').value = data.category || '';
+    document.getElementById('blogImage').value = data.image || '';
+    document.getElementById('blogEditId').value = id;
+    const prev = document.getElementById('blogImagePreview');
+    if (prev && data.image) { prev.src = data.image; prev.style.display = 'block'; }
+    document.querySelector('#blogTab .admin-project-form')?.scrollIntoView({ behavior: 'smooth' });
+};
+
+window.deleteBlogPost = async function (id) {
+    if (!confirm('Delete this blog post?')) return;
+    const { error } = await window.supabaseClient.from('blogs').delete().eq('id', id);
+    if (error) { alert('Error: ' + error.message); return; }
+    alert('✅ Deleted.');
+    loadAdminBlogs(); window.loadBlogsFromSupabase(); window.updateDashboardStats();
+};
+
+window.loadProjectsFromSupabase = async function () {
+    const grid = document.getElementById('projectsGrid');
+    if (!grid) return;
+    grid.innerHTML = '<p style="text-align:center; color:var(--text-muted);">Loading projects...</p>';
+    try {
+        const { data, error } = await window.supabaseClient.from('projects').select('*').order('id', { ascending: false });
+        if (error) throw error;
+        if (!data || data.length === 0) { grid.innerHTML = '<p style="text-align:center; color:var(--text-muted);">No projects yet.</p>'; return; }
+        
+        // HTML FIX: Added <div class="project-image"> and <div class="project-content"> wrappers
+        grid.innerHTML = data.map(p => `
+            <div class="project-card fade-in in-view" data-category="${(p.category || 'other').toLowerCase()}">
+                <div class="project-image" onclick="openLightbox('${p.image || ''}')">
+                    <img src="${p.image || 'https://images.pexels.com/photos/3184292/pexels-photo-3184292.jpeg?auto=compress&cs=tinysrgb&w=800'}" alt="${p.name}" onerror="this.src='https://images.pexels.com/photos/3184292/pexels-photo-3184292.jpeg?auto=compress&cs=tinysrgb&w=800'" />
+                    <span class="project-badge">${p.category || 'Project'}</span>
+                </div>
+                <div class="project-content">
+                    <h3 class="p-name">${p.name}</h3>
+                    <p class="p-desc">${p.description || ''}</p>
+                    ${p.url ? `<a href="${p.url}" target="_blank" class="p-link">Visit <i class="fas fa-external-link-alt"></i></a>` : ''}
+                </div>
+            </div>
+        `).join('');
+    } catch (err) {
+        console.error('Load projects error:', err);
+        grid.innerHTML = '<p style="text-align:center; color:var(--text-muted);">Could not load projects.</p>';
+    }
+};
+
+async function loadAdminProjects() {
+    const list = document.getElementById('adminProjectsList');
+    if (!list) return;
+    list.innerHTML = '<p style="text-align:center;">Loading...</p>';
+    const { data, error } = await window.supabaseClient.from('projects').select('*').order('id', { ascending: false });
+    if (error) { list.innerHTML = '<p style="color:red;">Error loading.</p>'; return; }
+    if (!data || data.length === 0) { list.innerHTML = '<p style="color:var(--text-muted); text-align:center;">No projects yet.</p>'; return; }
+    list.innerHTML = data.map(p => `
+        <div class="admin-item">
+            <div class="item-content">
+                <strong>${p.name}</strong>
+                <small>${p.category || 'Uncategorized'}</small>
+            </div>
+            <div class="item-actions">
+                <button class="icon-btn edit-btn" onclick="editProject(${p.id})" title="Edit"><i class="fas fa-edit"></i></button>
+                <button class="icon-btn delete-btn" onclick="deleteProject(${p.id})" title="Delete"><i class="fas fa-trash"></i></button>
+            </div>
+        </div>
+    `).join('');
 }
 
-window.previewProjectImage = function(event) {
-    const file = event.target.files[0];
-    if (!file) return;
-    compressImage(file, function(compressedDataUrl) {
-        const preview = document.getElementById('projImagePreview');
-        preview.src = compressedDataUrl;
-        preview.style.display = 'block';
-        document.getElementById('projImageUrl').value = compressedDataUrl;
-    });
+window.saveProject = async function () {
+    const name = document.getElementById('projName').value.trim();
+    const description = document.getElementById('projDesc').value.trim();
+    const url = document.getElementById('projUrl').value.trim();
+    const category = document.getElementById('projCategory').value.trim();
+    const imageHidden = document.getElementById('projImageUrl').value;
+    const editId = document.getElementById('projEditId').value;
+    if (!name) { alert('Project name required.'); return; }
+    const payload = { name, description, url, category: (category || 'other').toLowerCase(), image: imageHidden || '' };
+    try {
+        if (editId) {
+            const { error } = await window.supabaseClient.from('projects').update(payload).eq('id', editId);
+            if (error) throw error;
+            alert('✅ Project updated!');
+        } else {
+            const { error } = await window.supabaseClient.from('projects').insert([payload]);
+            if (error) throw error;
+            alert('✅ Project saved!');
+        }
+        resetProjectForm();
+        loadAdminProjects(); window.loadProjectsFromSupabase(); window.updateDashboardStats();
+    } catch (err) { alert('Error: ' + err.message); }
 };
 
-window.previewBlogImage = function(event) {
+window.resetProjectForm = function () {
+    ['projName', 'projDesc', 'projUrl', 'projCategory', 'projImageUrl', 'projEditId'].forEach(id => {
+        const el = document.getElementById(id); if (el) el.value = '';
+    });
+    const prev = document.getElementById('projImagePreview');
+    if (prev) { prev.src = ''; prev.style.display = 'none'; }
+    const file = document.getElementById('projImageFile'); if (file) file.value = '';
+};
+
+window.previewProjectImage = function (event) {
     const file = event.target.files[0];
     if (!file) return;
-    compressImage(file, function(compressedDataUrl) {
-        const preview = document.getElementById('blogImagePreview');
-        preview.src = compressedDataUrl;
-        preview.style.display = 'block';
-        document.getElementById('blogImageUrl').value = compressedDataUrl;
-    });
+    const reader = new FileReader();
+    reader.onload = (e) => {
+        const prev = document.getElementById('projImagePreview');
+        if (prev) { prev.src = e.target.result; prev.style.display = 'block'; }
+        document.getElementById('projImageUrl').value = e.target.result;
+    };
+    reader.readAsDataURL(file);
 };
+
+window.editProject = async function (id) {
+    const { data, error } = await window.supabaseClient.from('projects').select('*').eq('id', id).maybeSingle();
+    if (error || !data) { alert('Could not load.'); return; }
+    document.getElementById('projName').value = data.name || '';
+    document.getElementById('projDesc').value = data.description || '';
+    document.getElementById('projUrl').value = data.url || '';
+    document.getElementById('projCategory').value = data.category || '';
+    document.getElementById('projEditId').value = id;
+    const prev = document.getElementById('projImagePreview');
+    if (prev && data.image) { prev.src = data.image; prev.style.display = 'block'; }
+    document.querySelector('#projectsTab .admin-project-form')?.scrollIntoView({ behavior: 'smooth' });
+};
+
+window.deleteProject = async function (id) {
+    if (!confirm('Delete this project?')) return;
+    const { error } = await window.supabaseClient.from('projects').delete().eq('id', id);
+    if (error) { alert('Error: ' + error.message); return; }
+    alert('✅ Deleted.');
+    loadAdminProjects(); window.loadProjectsFromSupabase(); window.updateDashboardStats();
+};
+
+async function loadAdminJobs() {
+    const list = document.getElementById('adminJobsList');
+    if (!list) return;
+    list.innerHTML = '<p style="text-align:center;">Loading...</p>';
+    const { data, error } = await window.supabaseClient.from('job_openings').select('*').order('id', { ascending: false });
+    if (error) { list.innerHTML = '<p style="color:red;">Error loading.</p>'; return; }
+    if (!data || data.length === 0) { list.innerHTML = '<p style="color:var(--text-muted); text-align:center;">No jobs yet.</p>'; return; }
+    list.innerHTML = data.map(j => `
+        <div class="admin-item">
+            <div class="item-content">
+                <strong>${j.title}</strong>
+                <small>${j.type || ''} • ${j.location || ''} • ${j.is_active ? 'Active' : 'Inactive'}</small>
+            </div>
+            <div class="item-actions">
+                <button class="icon-btn edit-btn" onclick="editJob(${j.id})" title="Edit"><i class="fas fa-edit"></i></button>
+                <button class="icon-btn delete-btn" onclick="deleteJob(${j.id})" title="Delete"><i class="fas fa-trash"></i></button>
+            </div>
+        </div>
+    `).join('');
+}
+
+window.saveJob = async function () {
+    const title = document.getElementById('jobTitle').value.trim();
+    const type = document.getElementById('jobType').value;
+    const location = document.getElementById('jobLocation').value.trim() || 'Remote';
+    const editId = document.getElementById('jobEditId').value;
+    if (!title) { alert('Job title required.'); return; }
+    const payload = { title, type, location, is_active: true };
+    try {
+        if (editId) {
+            const { error } = await window.supabaseClient.from('job_openings').update(payload).eq('id', editId);
+            if (error) throw error;
+            alert('✅ Job updated!');
+        } else {
+            const { error } = await window.supabaseClient.from('job_openings').insert([payload]);
+            if (error) throw error;
+            alert('✅ Job added!');
+        }
+        resetJobForm();
+        loadAdminJobs();
+    } catch (err) { alert('Error: ' + err.message); }
+};
+
+window.resetJobForm = function () {
+    ['jobTitle', 'jobEditId'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
+    const loc = document.getElementById('jobLocation'); if (loc) loc.value = 'Remote';
+};
+
+window.editJob = async function (id) {
+    const { data } = await window.supabaseClient.from('job_openings').select('*').eq('id', id).maybeSingle();
+    if (!data) return;
+    document.getElementById('jobTitle').value = data.title || '';
+    document.getElementById('jobType').value = data.type || 'Full-time';
+    document.getElementById('jobLocation').value = data.location || 'Remote';
+    document.getElementById('jobEditId').value = id;
+    document.querySelector('#jobsTab .admin-project-form')?.scrollIntoView({ behavior: 'smooth' });
+};
+
+window.deleteJob = async function (id) {
+    if (!confirm('Delete this job?')) return;
+    const { error } = await window.supabaseClient.from('job_openings').delete().eq('id', id);
+    if (error) { alert('Error: ' + error.message); return; }
+    alert('✅ Deleted.');
+    loadAdminJobs();
+};
+
+async function loadActiveEmployees() {
+    const list = document.getElementById('activeEmployeesList');
+    if (!list) return;
+    list.innerHTML = '<p style="text-align:center;">Loading...</p>';
+    
+    const { data, error } = await window.supabaseClient
+        .from('profiles')
+        .select('*, employees(employee_id, specialization), employee_orders(has_new_update)')
+        .eq('role', 'employee')
+        .eq('status', 'active')
+        .order('name');
+
+    if (error) { list.innerHTML = '<p style="color:red;">Error: ' + error.message + '</p>'; return; }
+    if (!data || data.length === 0) { list.innerHTML = '<p style="color:var(--text-muted); text-align:center;">No active employees.</p>'; return; }
+
+    const processedData = data.map(emp => {
+        const hasPendingOrder = emp.employee_orders && emp.employee_orders.some(order => order.has_new_update === true);
+        return { ...emp, has_pending_order: hasPendingOrder };
+    });
+
+    list.innerHTML = processedData.map(e => renderEmployeeRow(e, 'active')).join('');
+}
+
+async function loadInactiveEmployees() {
+    const list = document.getElementById('inactiveEmployeesList');
+    if (!list) return;
+    list.innerHTML = '<p style="text-align:center;">Loading...</p>';
+    const { data, error } = await window.supabaseClient.from('profiles').select('*, employees(employee_id, specialization)').eq('role', 'employee').in('status', ['pending', 'deactivated']).order('name');
+    if (error) { list.innerHTML = '<p style="color:red;">Error: ' + error.message + '</p>'; return; }
+    if (!data || data.length === 0) { list.innerHTML = '<p style="color:var(--text-muted); text-align:center;">No pending/deactivated employees.</p>'; return; }
+    list.innerHTML = data.map(e => renderEmployeeRow(e, e.status)).join('');
+}
+
+function renderEmployeeRow(emp, status) {
+    const empData = Array.isArray(emp.employees) ? emp.employees[0] : emp.employees;
+    const empId = empData?.employee_id || 'N/A';
+    const spec = empData?.specialization || 'N/A';
+
+    const badge = status === 'active' ? '<span style="color:#2ecc71;font-weight:bold;font-size:0.8rem;">ACTIVE</span>'
+                : status === 'pending' ? '<span style="color:#f39c12;font-weight:bold;font-size:0.8rem;">PENDING</span>'
+                : '<span style="color:#e74c3c;font-weight:bold;font-size:0.8rem;">DEACTIVATED</span>';
+    const approveBtn = status === 'pending' ? `<button class="btn btn-primary" onclick="approveEmployee('${emp.id}')" style="padding:4px 10px; font-size:0.75rem;"><i class="fas fa-check"></i> Approve</button>` : '';
+    const deactivateBtn = status === 'active' ? `<button class="btn btn-outline" onclick="deactivateEmployee('${emp.id}')" style="padding:4px 10px; font-size:0.75rem; color:#e74c3c; border-color:#e74c3c;"><i class="fas fa-ban"></i> Deactivate</button>` : '';
+    const activateBtn = status === 'deactivated' ? `<button class="btn btn-primary" onclick="activateEmployee('${emp.id}')" style="padding:4px 10px; font-size:0.75rem; background:#2ecc71; border-color:#2ecc71;"><i class="fas fa-check"></i> Activate</button>` : '';
+    
+    const ordersBlinkClass = emp.has_pending_order ? 'btn-pulse-green' : '';
+    const ordersBtn = `<button class="btn btn-outline ${ordersBlinkClass}" onclick="viewEmployeeOrders('${emp.id}')" style="padding:4px 10px; font-size:0.75rem;"><i class="fas fa-shopping-cart"></i> Orders</button>`;
+
+    const chatBtn = `<button class="btn btn-outline btn-pulse-multi" onclick="openLatestAdminChat('${emp.id}')" style="padding:4px 10px; font-size:0.75rem; margin-left:8px;"><i class="fas fa-comments"></i> Chat</button>`;
+
+    return `
+        <div class="admin-item" style="flex-wrap:wrap; gap:10px;">
+            <div class="item-content" style="flex:1; cursor:pointer; display:flex; justify-content:space-between; align-items:center;" onclick="viewEmployeeDetails('${emp.id}')">
+                <div>
+                    <strong>${emp.name || 'Unnamed'} ${badge}</strong>
+                    <small style="display:block;">Emp ID: ${empId} | ${spec}</small>
+                    <small>${emp.email || ''}</small>
+                </div>
+                ${chatBtn}
+            </div>
+            <div class="item-actions" style="display:flex; gap:6px; flex-wrap:wrap;">
+                <button class="btn btn-outline" onclick="viewEmployeeDetails('${emp.id}')" style="padding:4px 10px; font-size:0.75rem;"><i class="fas fa-eye"></i> View</button>
+                ${ordersBtn}
+                ${approveBtn}${deactivateBtn}${activateBtn}
+                <button class="btn btn-outline" onclick="deleteEmployee('${emp.id}')" style="padding:4px 10px; font-size:0.75rem; color:#e74c3c; border-color:#e74c3c;"><i class="fas fa-trash"></i></button>
+            </div>
+        </div>
+    `;
+}
+
+window.openLatestAdminChat = async function (empId) {
+    try {
+        const { data } = await window.supabaseClient.from('employee_orders').select('id').eq('employee_id', empId).order('id', { ascending: false }).limit(1).maybeSingle();
+        if (data && data.id) {
+            openAdminChat(data.id);
+        } else {
+            alert('This employee has no orders yet. Chat is only available for existing orders.');
+        }
+    } catch (err) {
+        console.error(err);
+        alert('Error opening chat: ' + err.message);
+    }
+};
+
+window.viewEmployeeDetails = async function (empId) {
+    if (typeof openPageModal === 'function') openPageModal('employeeDetailPage');
+    const nameEl = document.getElementById('empDetailName');
+    if (nameEl) nameEl.textContent = 'Loading...';
+    const fill = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val || 'N/A'; };
+    ['detEmpId', 'detEmpName', 'detEmpFather', 'detEmpMother', 'detEmpCnic', 'detEmpSpec',
+     'detEmpPhone1', 'detEmpPhone2', 'detEmpAddress'].forEach(id => fill(id, '...'));
+
+    try {
+        const timeout = new Promise((_, rej) => setTimeout(() => rej(new Error('Timeout - RLS/query issue.')), 8000));
+        const query = Promise.all([
+            window.supabaseClient.from('profiles').select('*').eq('id', empId).maybeSingle(),
+            window.supabaseClient.from('employees').select('*').eq('id', empId).maybeSingle()
+        ]);
+        const [profileRes, empRes] = await Promise.race([query, timeout]);
+
+        const profile = profileRes.data;
+        const emp = empRes.data;
+
+        if (!profile) {
+            if (nameEl) nameEl.textContent = 'Not Found';
+            alert('Employee profile not found.');
+            return;
+        }
+        if (nameEl) nameEl.textContent = profile.name || 'Employee';
+        fill('detEmpId', emp?.employee_id);
+        fill('detEmpName', profile.name);
+        fill('detEmpFather', emp?.father_name);
+        fill('detEmpMother', emp?.mother_name);
+        fill('detEmpCnic', emp?.cnic);
+        fill('detEmpSpec', emp?.specialization);
+        fill('detEmpPhone1', emp?.phone1);
+        fill('detEmpPhone2', emp?.phone2);
+        fill('detEmpAddress', emp?.address);
+
+        switchEmpDetailTab('info');
+        loadDetEmpOrders(empId);
+    } catch (err) {
+        console.error('viewEmployeeDetails error:', err);
+        if (nameEl) nameEl.textContent = 'Error';
+        alert('Could not load details: ' + err.message);
+    }
+};
+
+async function loadDetEmpOrders(empId) {
+    const list = document.getElementById('detEmpOrdersList');
+    if (!list) return;
+    list.innerHTML = '<p style="text-align:center;">Loading orders...</p>';
+    const { data, error } = await window.supabaseClient.from('employee_orders').select('*').eq('employee_id', empId).order('id', { ascending: false });
+    if (error) { list.innerHTML = '<p style="color:red;">Error.</p>'; return; }
+    if (!data || data.length === 0) { list.innerHTML = '<p style="color:var(--text-muted); text-align:center;">No orders for this employee.</p>'; return; }
+
+    list.innerHTML = data.map(o => {
+        let acceptedPriceHtml = '';
+        if (o.status === 'accepted' || o.status === 'price_set' || o.status === 'completed') {
+            const finalPrice = o.admin_final_price || o.employee_offered_price;
+            acceptedPriceHtml = `<div style="margin-top:10px; font-size:1rem; color:#3498db; font-weight:bold;"><i class="fas fa-check-circle"></i> Accepted Price: ${finalPrice} PKR</div>`;
+        }
+
+        return `
+        <div class="admin-item" style="flex-direction:column; align-items:stretch; border-left-color:var(--accent-gold); margin-bottom:15px;">
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:10px;">
+                <div>
+                    <strong>${o.client_name} <span style="color:var(--accent-gold);font-size:0.8rem;">(${o.order_id})</span></strong>
+                    <small style="display:block;"><i class="fas fa-building"></i> ${o.company_name || 'N/A'} | <i class="fas fa-phone"></i> ${o.client_phone || 'N/A'}</small>
+                    <small style="display:block;"><i class="fas fa-map-marker-alt"></i> ${o.address || 'N/A'}</small>
+                    <div style="margin-top:8px; font-size:0.85rem; color:var(--text-secondary);">
+                        <strong>Req:</strong> ${o.client_requirement}<br>
+                        <strong>Nature:</strong> ${o.website_nature}
+                    </div>
+                </div>
+                <div style="text-align:right;">
+                    <span style="background:var(--bg-primary); padding:4px 10px; border-radius:4px; font-size:0.8rem; font-weight:bold; text-transform:uppercase; color:var(--accent-gold);">${o.status.replace('_', ' ')}</span>
+                    <div style="margin-top:8px; font-size:0.85rem;">
+                        <strong>Budget:</strong> ${o.client_budget} PKR<br>
+                        <strong>Offer:</strong> ${o.employee_offered_price} PKR
+                    </div>
+                </div>
+            </div>
+            ${acceptedPriceHtml}
+        </div>
+        `;
+    }).join('');
+}
+
+window.approveEmployee = async function (empId) {
+    const { error } = await window.supabaseClient.from('profiles').update({ status: 'active' }).eq('id', empId);
+    if (error) { alert('Error: ' + error.message); return; }
+    alert('✅ Employee approved.');
+    loadActiveEmployees(); loadInactiveEmployees();
+};
+
+window.deactivateEmployee = async function (empId) {
+    if (!confirm('Deactivate this employee?')) return;
+    const { error } = await window.supabaseClient.from('profiles').update({ status: 'deactivated' }).eq('id', empId);
+    if (error) { alert('Error: ' + error.message); return; }
+    alert('✅ Deactivated.');
+    loadActiveEmployees(); loadInactiveEmployees();
+};
+
+window.activateEmployee = async function (empId) {
+    const { error } = await window.supabaseClient.from('profiles').update({ status: 'active' }).eq('id', empId);
+    if (error) { alert('Error: ' + error.message); return; }
+    alert('✅ Activated.');
+    loadActiveEmployees(); loadInactiveEmployees();
+};
+
+window.deleteEmployee = async function (empId) {
+    if (!confirm('Delete this employee? (Profile + Employee record will be removed; auth user may remain)')) return;
+    await window.supabaseClient.from('employees').delete().eq('id', empId);
+    const { error } = await window.supabaseClient.from('profiles').delete().eq('id', empId);
+    if (error) { alert('Error: ' + error.message); return; }
+    alert('✅ Deleted.');
+    loadActiveEmployees(); loadInactiveEmployees();
+};
+
+window.viewEmployeeOrders = async function (empId) {
+    if (typeof openPageModal === 'function') openPageModal('adminManageOrdersPage');
+    const nameEl = document.getElementById('adminOrderEmpName');
+    const list = document.getElementById('adminOrdersList');
+    if (nameEl) nameEl.textContent = 'Loading...';
+    if (list) list.innerHTML = '<p style="text-align:center;">Loading orders...</p>';
+
+    try {
+        const { data: profile } = await window.supabaseClient.from('profiles').select('name').eq('id', empId).maybeSingle();
+        if (nameEl) nameEl.textContent = profile?.name || 'Employee';
+
+        const { data, error } = await window.supabaseClient.from('employee_orders').select('*').eq('employee_id', empId).order('id', { ascending: false });
+        if (error) throw error;
+        if (!list) return;
+        if (!data || data.length === 0) { list.innerHTML = '<p style="color:var(--text-muted); text-align:center;">No orders yet.</p>'; return; }
+
+        list.innerHTML = data.map(o => renderAdminOrderCard(o)).join('');
+        
+        await window.supabaseClient.from('employee_orders').update({ has_new_update: false }).eq('employee_id', empId).eq('has_new_update', true);
+        if (typeof checkNavbarNotifications === 'function') checkNavbarNotifications();
+        loadActiveEmployees(); // Refresh to remove blink
+    } catch (err) {
+        console.error(err);
+        if (list) list.innerHTML = '<p style="color:red;">Error: ' + err.message + '</p>';
+    }
+};
+
+function renderAdminOrderCard(o) {
+    const statusColors = {
+        pending_review: '#f39c12', price_set: '#3498db', accepted: '#9b59b6',
+        rejected: '#e74c3c', completed: '#2ecc71'
+    };
+    const color = statusColors[o.status] || '#888';
+
+    const chatBlinkClass = o.admin_chat_unread ? 'btn-pulse-green' : '';
+    const chatBtn = `<button class="btn btn-outline ${chatBlinkClass}" onclick="openAdminChat(${o.id})" style="padding:4px 10px; font-size:0.75rem;"><i class="fas fa-comments"></i> Chat</button>`;
+
+    let actions = '';
+    if (o.status === 'pending_review') {
+        actions = `
+            <div style="margin-top:12px; display:flex; gap:8px; flex-wrap:wrap;">
+                <input type="number" id="priceInput_${o.id}" placeholder="Set final price" value="${o.admin_final_price || ''}" style="padding:6px 10px; border-radius:6px; border:1px solid var(--border-subtle); background:var(--bg-primary); color:var(--text-primary); width:150px;" />
+                <button class="btn btn-primary" onclick="setOrderPrice(${o.id})" style="padding:6px 14px; font-size:0.8rem;"><i class="fas fa-tag"></i> Set Price</button>
+            </div>`;
+    } else if (o.status === 'accepted') {
+        actions = `<div style="margin-top:12px;"><button class="btn btn-primary" onclick="completeOrder(${o.id})" style="padding:6px 14px; font-size:0.8rem; background:#2ecc71; border-color:#2ecc71;"><i class="fas fa-check-double"></i> Mark Completed</button></div>`;
+    } else if (o.status === 'completed' && o.payment_status === 'paid') {
+        actions = `<div style="margin-top:12px; color:#2ecc71; font-weight:bold;">✅ Payment received & verified.</div>`;
+    } else if (o.status === 'completed' && o.payment_status !== 'paid') {
+        actions = `<div style="margin-top:12px; color:#f39c12;">Waiting for employee to confirm payment.</div>`;
+    }
+
+    return `
+        <div class="admin-item" style="flex-direction:column; align-items:stretch; border-left-color:${color}; margin-bottom:15px;">
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:10px;">
+                <div>
+                    <strong>${o.client_name} <span style="color:var(--accent-gold);font-size:0.8rem;">(${o.order_id})</span></strong>
+                    <small style="display:block;">${o.company_name || 'N/A'} | ${o.client_phone || 'N/A'}</small>
+                    <small style="display:block;">${o.address || 'N/A'}</small>
+                    <div style="margin-top:8px; font-size:0.85rem; color:var(--text-secondary);">
+                        <strong>Req:</strong> ${o.client_requirement}<br>
+                        <strong>Nature:</strong> ${o.website_nature}
+                    </div>
+                </div>
+                <div style="text-align:right;">
+                    <span style="background:var(--bg-primary); padding:4px 10px; border-radius:4px; font-size:0.8rem; font-weight:bold; text-transform:uppercase; color:${color};">${o.status.replace('_', ' ')}</span>
+                    <div style="margin-top:8px; font-size:0.85rem;">
+                        <strong>Budget:</strong> ${o.client_budget} PKR<br>
+                        <strong>Offer:</strong> ${o.employee_offered_price} PKR<br>
+                        ${o.admin_final_price ? `<strong>Final:</strong> ${o.admin_final_price} PKR` : ''}
+                    </div>
+                </div>
+            </div>
+            ${actions}
+            <div style="margin-top:12px; display:flex; gap:8px; flex-wrap:wrap;">${chatBtn}</div>
+        </div>
+    `;
+}
+
+window.setOrderPrice = async function (orderId) {
+    const input = document.getElementById(`priceInput_${orderId}`);
+    const price = parseFloat(input?.value);
+    if (!price || price <= 0) { alert('Enter a valid price.'); return; }
+    const { error } = await window.supabaseClient.from('employee_orders').update({
+        admin_final_price: price, status: 'price_set', has_new_update: true
+    }).eq('id', orderId);
+    if (error) { alert('Error: ' + error.message); return; }
+    alert('✅ Price set. Employee will be notified.');
+    refreshOrdersView();
+};
+
+window.completeOrder = async function (orderId) {
+    if (!confirm('Mark this order as completed?')) return;
+    const { error } = await window.supabaseClient.from('employee_orders').update({
+        status: 'completed', has_new_update: true
+    }).eq('id', orderId);
+    if (error) { alert('Error: ' + error.message); return; }
+    alert('✅ Order completed.');
+    refreshOrdersView();
+};
+
+async function refreshOrdersView() {
+    const adminOrdersPage = document.getElementById('adminManageOrdersPage');
+    const empDetailPage = document.getElementById('employeeDetailPage');
+    if (adminOrdersPage && adminOrdersPage.style.display === 'block') {
+        const empName = document.getElementById('adminOrderEmpName')?.textContent || '';
+        if (empName && empName !== 'Loading...') {
+            const { data: profile } = await window.supabaseClient.from('profiles').select('id').eq('name', empName).maybeSingle();
+            if (profile) viewEmployeeOrders(profile.id);
+        }
+    }
+    if (typeof checkNavbarNotifications === 'function') checkNavbarNotifications();
+}
+
+window.openAdminChat = async function (orderId) {
+    window.currentChatOrderId = orderId;
+    try { currentChatOrderId = orderId; } catch (e) {}
+
+    const disp = document.getElementById('chatOrderIdDisplay');
+    if (disp) disp.textContent = `Order ID: ${orderId}`;
+    const input = document.getElementById('chatInput');
+    if (input) input.value = '';
+    if (typeof openPageModal === 'function') openPageModal('chatModal');
+
+    const chatArea = document.getElementById('chatMessagesArea');
+    if (!chatArea) return;
+    chatArea.innerHTML = '<p style="text-align:center;">Loading messages...</p>';
+
+    const { data, error } = await window.supabaseClient.from('chat_messages')
+        .select('*, profiles(name)').eq('order_id', orderId).order('created_at', { ascending: true });
+
+    if (error) { chatArea.innerHTML = '<p style="color:red;">Error: ' + error.message + '</p>'; return; }
+
+    chatArea.innerHTML = '';
+    if (!data || data.length === 0) {
+        chatArea.innerHTML = '<p style="text-align:center; color:var(--text-muted);">No messages yet.</p>';
+    } else {
+        data.forEach(msg => {
+            const isAdmin = msg.sender_role === 'admin';
+            const bubbleBg = isAdmin ? 'var(--accent-gold)' : 'var(--bg-card)';
+            const bubbleColor = isAdmin ? 'var(--bg-primary)' : 'var(--text-primary)';
+            const alignment = isAdmin ? 'flex-end' : 'flex-start';
+            chatArea.innerHTML += `
+                <div style="max-width:80%; align-self:${alignment}; padding:10px 15px; border-radius:12px; font-size:0.9rem; background:${bubbleBg}; color:${bubbleColor}; margin-bottom:8px;">
+                    <strong style="display:block; font-size:0.75rem; margin-bottom:3px; opacity:0.8;">${msg.profiles?.name || 'User'} (${msg.sender_role})</strong>
+                    ${msg.message}
+                </div>
+            `;
+        });
+    }
+    chatArea.scrollTop = chatArea.scrollHeight;
+
+    await window.supabaseClient.from('employee_orders').update({ admin_chat_unread: false }).eq('id', orderId);
+    if (typeof checkNavbarNotifications === 'function') checkNavbarNotifications();
+
+    setTimeout(() => {
+        const btn = document.querySelector(`button[onclick*="openAdminChat(${orderId})"]`);
+        if (btn) btn.classList.remove('btn-pulse-green');
+    }, 100);
+};
+
+window.sendChatMessage = async function () {
+    const input = document.getElementById('chatInput');
+    if (!input) return;
+    const msg = input.value.trim();
+    if (!msg) return;
+
+    const isAdmin = typeof currentUser !== 'undefined' && currentUser && currentUser.role === 'admin';
+    const role = isAdmin ? 'admin' : 'employee';
+    const orderId = (typeof currentChatOrderId !== 'undefined' && currentChatOrderId) || window.currentChatOrderId;
+
+    if (!orderId) { alert('No order selected.'); return; }
+
+    input.value = '';
+    try {
+        const { error } = await window.supabaseClient.from('chat_messages').insert([{
+            order_id: orderId,
+            sender_id: currentUser.id,
+            sender_role: role,
+            message: msg
+        }]);
+        if (error) throw error;
+
+        if (isAdmin) {
+            await window.supabaseClient.from('employee_orders').update({ employee_chat_unread: true }).eq('id', orderId);
+            openAdminChat(orderId);
+        } else {
+            await window.supabaseClient.from('employee_orders').update({ admin_chat_unread: true }).eq('id', orderId);
+            if (typeof openEmployeeChat === 'function') openEmployeeChat(orderId);
+        }
+    } catch (err) { alert('Error sending: ' + err.message); }
+};
+
+async function loadMessages(filterFrom, filterTo) {
+    const list = document.getElementById('inquiryList');
+    if (!list) return;
+    list.innerHTML = '<p style="text-align:center;">Loading...</p>';
+    let query = window.supabaseClient.from('messages').select('*').order('id', { ascending: false });
+    const { data, error } = await query;
+    if (error) { list.innerHTML = '<p style="color:red;">Error.</p>'; return; }
+
+    let rows = data || [];
+    if (filterFrom) rows = rows.filter(m => new Date(m.date) >= new Date(filterFrom));
+    if (filterTo) rows = rows.filter(m => new Date(m.date) <= new Date(filterTo + 'T23:59:59'));
+
+    if (rows.length === 0) { list.innerHTML = '<p style="color:var(--text-muted); text-align:center;">No messages.</p>'; return; }
+    list.innerHTML = rows.map(m => `
+        <div class="admin-item">
+            <div class="item-content">
+                <strong>${m.name} <small style="color:var(--text-muted);">(${m.email})</small></strong>
+                <small>${m.phone || 'No phone'} • ${m.date || ''}</small>
+                <p style="margin-top:8px; font-size:0.9rem;">${m.message}</p>
+            </div>
+            <div class="item-actions">
+                <button class="icon-btn delete-btn" onclick="deleteMessage(${m.id})" title="Delete"><i class="fas fa-trash"></i></button>
+            </div>
+        </div>
+    `).join('');
+}
+
+window.filterMessages = function () {
+    const from = document.getElementById('msgFrom')?.value;
+    const to = document.getElementById('msgTo')?.value;
+    loadMessages(from, to);
+};
+window.resetMessageFilter = function () {
+    const f = document.getElementById('msgFrom'); if (f) f.value = '';
+    const t = document.getElementById('msgTo'); if (t) t.value = '';
+    loadMessages();
+};
+window.deleteMessage = async function (id) {
+    if (!confirm('Delete message?')) return;
+    const { error } = await window.supabaseClient.from('messages').delete().eq('id', id);
+    if (error) { alert('Error: ' + error.message); return; }
+    loadMessages(); window.updateDashboardStats();
+};
+
+async function loadClients() {
+    const list = document.getElementById('clientsList');
+    if (!list) return;
+    list.innerHTML = '<p style="text-align:center;">Loading...</p>';
+    const { data, error } = await window.supabaseClient.from('profiles').select('*').eq('role', 'client').order('name');
+    if (error) { list.innerHTML = '<p style="color:red;">Error.</p>'; return; }
+    if (!data || data.length === 0) { list.innerHTML = '<p style="color:var(--text-muted); text-align:center;">No clients.</p>'; return; }
+    list.innerHTML = data.map(c => `
+        <div class="admin-item">
+            <div class="item-content">
+                <strong>${c.name}</strong>
+                <small>${c.email}</small>
+            </div>
+            <div class="item-actions">
+                <button class="btn btn-outline" onclick="viewClientProfile('${c.id}')" style="padding:4px 10px; font-size:0.75rem;"><i class="fas fa-eye"></i> View</button>
+            </div>
+        </div>
+    `).join('');
+}
+
+window.viewClientProfile = async function (id) {
+    const { data } = await window.supabaseClient.from('profiles').select('*').eq('id', id).maybeSingle();
+    if (!data) { alert('Not found.'); return; }
+    const set = (elId, val) => { const el = document.getElementById(elId); if (el) el.textContent = val || '—'; };
+    set('clientProfileName', data.name);
+    set('clientProfileEmail', data.email);
+    set('cpPhone', data.phone);
+    set('cpCity', data.city);
+    set('cpBusiness', data.business);
+    set('cpBizType', data.biz_type);
+    set('cpDate', data.created_at ? new Date(data.created_at).toLocaleDateString() : '—');
+    const modal = document.getElementById('clientProfileModal');
+    if (modal) modal.style.display = 'flex';
+};
+
+window.closeClientProfile = function () {
+    const modal = document.getElementById('clientProfileModal');
+    if (modal) modal.style.display = 'none';
+};
+
+async function loadApplications() {
+    const list = document.getElementById('applicationsList');
+    if (!list) return;
+    list.innerHTML = '<p style="text-align:center;">Loading...</p>';
+    const { data, error } = await window.supabaseClient.from('job_applications').select('*').order('id', { ascending: false });
+    if (error) { list.innerHTML = '<p style="color:red;">Error.</p>'; return; }
+    if (!data || data.length === 0) { list.innerHTML = '<p style="color:var(--text-muted); text-align:center;">No applications.</p>'; return; }
+    list.innerHTML = data.map(a => `
+        <div class="admin-item">
+            <div class="item-content">
+                <strong>${a.name} <small style="color:var(--accent-gold);">(${a.position})</small></strong>
+                <small>${a.email} • ${a.phone || 'No phone'} • ${a.date || ''}</small>
+            </div>
+            <div class="item-actions">
+                <a href="${a.cv_url}" target="_blank" class="btn btn-outline" style="padding:4px 10px; font-size:0.75rem;"><i class="fas fa-download"></i> CV</a>
+            </div>
+        </div>
+    `).join('');
+}
+
+async function loadSettings() {
+    try {
+        const { data } = await window.supabaseClient.from('site_settings').select('*').eq('id', 1).maybeSingle();
+        if (!data) return;
+        const info = data.contact_info || {};
+        const setVal = (id, val) => { const el = document.getElementById(id); if (el) el.value = val || ''; };
+        setVal('set-logo-align', info.logo_align || 'center');
+        setVal('set-nav-align', info.nav_align || 'center');
+        setVal('set-address', info.address);
+        setVal('set-phone1', info.phone1);
+        setVal('set-phone2', info.phone2);
+        setVal('set-email1', info.email1);
+        setVal('set-email2', info.email2);
+        setVal('set-website', info.website);
+
+        const hiddenSecs = data.hidden_sections || [];
+        const tT = document.getElementById('toggleTestimonials'); if (tT) tT.checked = hiddenSecs.includes('testimonials');
+        const tS = document.getElementById('toggleShowcase'); if (tS) tS.checked = hiddenSecs.includes('showcase');
+
+        buildNavControlList(data.nav_items || [], data.nav_order || []);
+    } catch (err) { console.error('loadSettings:', err); }
+}
+
+window.saveSiteSettings = async function () {
+    const contact_info = {
+        logo_align: document.getElementById('set-logo-align').value,
+        nav_align: document.getElementById('set-nav-align').value,
+        address: document.getElementById('set-address').value.trim(),
+        phone1: document.getElementById('set-phone1').value.trim(),
+        phone2: document.getElementById('set-phone2').value.trim(),
+        email1: document.getElementById('set-email1').value.trim(),
+        email2: document.getElementById('set-email2').value.trim(),
+        website: document.getElementById('set-website').value.trim()
+    };
+    const hidden_sections = [];
+    if (document.getElementById('toggleTestimonials')?.checked) hidden_sections.push('testimonials');
+    if (document.getElementById('toggleShowcase')?.checked) hidden_sections.push('showcase');
+
+    const nav_items = [];
+    const nav_order = [];
+    document.querySelectorAll('#navControlList .nav-item-row').forEach(row => {
+        const id = row.getAttribute('data-id');
+        const chk = row.querySelector('input[type="checkbox"]');
+        nav_order.push(id);
+        if (chk && chk.checked) nav_items.push(id);
+    });
+
+    const { error } = await window.supabaseClient.from('site_settings').upsert({
+        id: 1, contact_info, hidden_sections, nav_items, nav_order
+    });
+    if (error) { alert('Error: ' + error.message); return; }
+    alert('✅ Settings saved! Reload the page to see changes.');
+};
+
+window.buildNavControlList = async function (hiddenNavs, order) {
+    const list = document.getElementById('navControlList');
+    if (!list) return;
+
+    if (!hiddenNavs) {
+        try {
+            const { data } = await window.supabaseClient.from('site_settings').select('nav_items, nav_order').eq('id', 1).maybeSingle();
+            hiddenNavs = data?.nav_items || [];
+            order = data?.nav_order || [];
+        } catch (e) { hiddenNavs = []; order = []; }
+    }
+
+    const knownNavs = [
+        { id: 'nav-home', label: 'Home' },
+        { id: 'nav-ceo', label: 'CEO' },
+        { id: 'nav-vision', label: 'Vision' },
+        { id: 'nav-team', label: 'Team' },
+        { id: 'nav-career', label: 'Careers' },
+        { id: 'nav-emp-register', label: 'Join as Employee' },
+        { id: 'nav-admin', label: 'Admin' },
+        { id: 'nav-contact', label: 'Contact' },
+        { id: 'nav-services', label: 'Services' },
+        { id: 'nav-showcase', label: 'Solutions' },
+        { id: 'nav-projects', label: 'Projects' },
+        { id: 'nav-testimonials', label: 'Testimonials' },
+        { id: 'nav-blog', label: 'Blog' }
+    ];
+
+    if (order && order.length > 0) {
+        knownNavs.sort((a, b) => {
+            const ia = order.indexOf(a.id); const ib = order.indexOf(b.id);
+            if (ia === -1) return 1; if (ib === -1) return -1;
+            return ia - ib;
+        });
+    }
+
+    list.innerHTML = knownNavs.map(n => `
+        <div class="nav-item-row" data-id="${n.id}" style="display:flex; align-items:center; gap:10px; padding:8px 12px; background:var(--bg-secondary); border-radius:6px; border:1px solid var(--border-subtle);">
+            <input type="checkbox" ${hiddenNavs.includes(n.id) ? 'checked' : ''} />
+            <span style="flex:1;">${n.label}</span>
+            <button class="btn btn-outline" onclick="moveNavItem(this,-1)" style="padding:2px 8px; font-size:0.7rem;"><i class="fas fa-arrow-up"></i></button>
+            <button class="btn btn-outline" onclick="moveNavItem(this,1)" style="padding:2px 8px; font-size:0.7rem;"><i class="fas fa-arrow-down"></i></button>
+        </div>
+    `).join('');
+};
+
+window.moveNavItem = function (btn, dir) {
+    const row = btn.closest('.nav-item-row');
+    if (!row) return;
+    if (dir < 0 && row.previousElementSibling) {
+        row.parentNode.insertBefore(row, row.previousElementSibling);
+    } else if (dir > 0 && row.nextElementSibling) {
+        row.parentNode.insertBefore(row.nextElementSibling, row);
+    }
+};
+
+async function loadPaymentMethods() {
+    const list = document.getElementById('paymentMethodsList');
+    if (!list) return;
+    list.innerHTML = '<p style="text-align:center;">Loading...</p>';
+    const { data, error } = await window.supabaseClient.from('payment_methods').select('*').order('id', { ascending: false });
+    if (error) { list.innerHTML = '<p style="color:red;">Error.</p>'; return; }
+    if (!data || data.length === 0) { list.innerHTML = '<p style="color:var(--text-muted); text-align:center;">No payment methods saved.</p>'; return; }
+    list.innerHTML = data.map(p => `
+        <div class="admin-item">
+            <div class="item-content">
+                <strong>${p.method_name}</strong>
+                <small>${p.account_title} — ${p.account_number}</small>
+            </div>
+            <div class="item-actions">
+                <button class="icon-btn delete-btn" onclick="deletePaymentMethod(${p.id})" title="Delete"><i class="fas fa-trash"></i></button>
+            </div>
+        </div>
+    `).join('');
+}
+
+const paymentForm = document.getElementById('paymentMethodForm');
+if (paymentForm) {
+    paymentForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const btn = document.getElementById('savePaymentBtn');
+        const originalText = btn.innerHTML;
+        btn.disabled = true; btn.innerHTML = 'Saving...';
+        const payload = {
+            method_name: document.getElementById('payMethodName').value.trim(),
+            account_title: document.getElementById('payAccountTitle').value.trim(),
+            account_number: document.getElementById('payAccountNumber').value.trim()
+        };
+        try {
+            const { error } = await window.supabaseClient.from('payment_methods').insert([payload]);
+            if (error) throw error;
+            alert('✅ Payment method saved!');
+            paymentForm.reset();
+            loadPaymentMethods();
+        } catch (err) { alert('Error: ' + err.message); }
+        finally { btn.disabled = false; btn.innerHTML = originalText; }
+    });
+}
+
+window.deletePaymentMethod = async function (id) {
+    if (!confirm('Delete this payment method?')) return;
+    const { error } = await window.supabaseClient.from('payment_methods').delete().eq('id', id);
+    if (error) { alert('Error: ' + error.message); return; }
+    loadPaymentMethods();
+};
+
+console.log('✅ admin.js loaded successfully (Full Version with Fixes).');
