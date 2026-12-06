@@ -1127,3 +1127,32 @@ body.light-mode .page-modal .modal-close-btn { background: rgba(245, 245, 240, 0
     font-weight: bold !important;
     border-width: 2px !important;
 }
+
+
+/* ============================================================
+   FIX FOR PROJECT & BLOG IMAGE SIZES (Uniform Grid)
+   ============================================================ */
+
+/* Projects Images Fix */
+.project-card > img {
+    width: 100% !important;
+    height: 300px !important;
+    object-fit: cover !important;
+    border-radius: var(--radius-md) var(--radius-md) 0 0;
+    transition: transform 0.5s ease;
+}
+
+/* Blogs Images Fix */
+.blog-card > img {
+    width: 100% !important;
+    height: 300px !important;
+    object-fit: cover !important;
+    border-radius: var(--radius-md) var(--radius-md) 0 0;
+    transition: transform 0.5s ease;
+}
+
+/* Hover effect fix (taake hover par tasveer zoom ho) */
+.project-card:hover > img,
+.blog-card:hover > img {
+    transform: scale(1.03);
+}
