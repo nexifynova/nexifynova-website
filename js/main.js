@@ -400,7 +400,7 @@ if(logForm) {
     logForm.addEventListener('submit', async function(e) {
         e.preventDefault();
         const email = document.getElementById('loginEmail').value.trim();
-        const password = document.getElementById('loginPassword').value.trim();
+        const password = document.getElementById('loginPassword').value;
 
         try {
             const { data, error } = await window.supabaseClient.auth.signInWithPassword({ email, password });
@@ -1185,17 +1185,24 @@ if(fadeElements.length > 0) {
     fadeElements.forEach(el => observer.observe(el));
 }
 
+// Works for both /admin (Vercel rewrite) and the legacy #admin hash link.
 function checkAdminHash() {
-    if (window.location.hash === '#admin') {
-        if (typeof promptAdmin === 'function') {
-            promptAdmin();
-        }
+    const onAdminRoute = (typeof window.isAdminRoute === 'function')
+        ? window.isAdminRoute()
+        : window.location.hash === '#admin';
+    if (!onAdminRoute) return;
+    if (typeof window.ensureAdminAccess === 'function') {
+        window.ensureAdminAccess();
+    } else if (typeof window.promptAdmin === 'function') {
+        window.promptAdmin();
     }
 }
 
 document.addEventListener('DOMContentLoaded', function() {
     loadAndApplySettings();
-    checkAdminHash(); 
+    checkAdminHash();
 });
 
+window.checkAdminHash = checkAdminHash;
 window.addEventListener('hashchange', checkAdminHash);
+window.addEventListener('popstate', checkAdminHash);

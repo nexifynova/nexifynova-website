@@ -2,17 +2,62 @@
 // NEXIFY NOVA — ADMIN PANEL (FULL & FIXED)
 // ============================================================
 
-window.promptAdmin = function () {
-    if (typeof currentUser !== 'undefined' && currentUser && currentUser.role === 'admin') {
-        window.openAdminPanel();
-    } else {
-        sessionStorage.setItem('adminRequested', 'true');
-        alert('Admin credentials required. Please sign in with an admin account.');
-        if (typeof openPageModal === 'function') openPageModal('loginPage');
+// Admin panel is reachable from:
+//   https://www.nexifynova.co.uk/admin   (Vercel rewrite -> index.html)
+//   https://www.nexifynova.co.uk/#admin  (legacy hash link)
+window.isAdminRoute = function () {
+    const path = (window.location.pathname || '').replace(/\/+$/, '').toLowerCase();
+    return window.location.hash === '#admin' || /(^|\/)admin(\.html)?$/.test(path);
+};
+
+function showAdminLoginNotice(show) {
+    const notice = document.getElementById('adminLoginNotice');
+    if (notice) notice.style.display = show ? 'block' : 'none';
+}
+
+// Open the sign-in page with the "Admin Access" banner visible.
+window.openAdminLogin = function () {
+    showAdminLoginNotice(true);
+    if (typeof closePageModal === 'function') closePageModal('registerPage');
+    if (typeof openPageModal === 'function') openPageModal('loginPage');
+    const emailInput = document.getElementById('loginEmail');
+    if (emailInput) setTimeout(() => { try { emailInput.focus(); } catch (e) {} }, 200);
+};
+
+// True only when the signed-in Supabase user has role = 'admin' in profiles.
+async function verifyAdminSession() {
+    try {
+        const { data: { session } } = await window.supabaseClient.auth.getSession();
+        if (!session) return false;
+        const { data, error } = await window.supabaseClient
+            .from('profiles').select('role').eq('id', session.user.id).maybeSingle();
+        if (error) { console.error('Admin role check failed:', error.message); return false; }
+        return !!(data && data.role === 'admin');
+    } catch (err) {
+        console.error('Admin session check failed:', err);
+        return false;
     }
+}
+
+// Entry point used by /admin, #admin and the navbar "Admin" link.
+window.ensureAdminAccess = async function () {
+    sessionStorage.setItem('adminRequested', 'true');
+    if (await verifyAdminSession()) {
+        sessionStorage.removeItem('adminRequested');
+        await window.openAdminPanel();
+        return true;
+    }
+    window.openAdminLogin();
+    return false;
+};
+
+window.promptAdmin = function () {
+    return window.ensureAdminAccess();
 };
 
 window.openAdminPanel = async function () {
+    showAdminLoginNotice(false);
+    if (typeof closePageModal === 'function') closePageModal('loginPage');
     if (typeof openPageModal === 'function') openPageModal('adminPage');
     await window.updateDashboardStats();
     loadAdminBlogs();
@@ -30,28 +75,36 @@ window.openAdminPanel = async function () {
 
 window.logoutAdmin = function () {
     sessionStorage.removeItem('adminRequested');
-    ['adminManageOrdersPage', 'employeeDetailPage', 'chatModal', 'invoiceModal'].forEach(id => {
+    ['adminPage', 'adminManageOrdersPage', 'employeeDetailPage', 'chatModal', 'invoiceModal'].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.style.display = 'none';
     });
+    if (typeof closePageModal === 'function') closePageModal('adminPage');
     document.body.style.overflow = 'auto';
+    showAdminLoginNotice(false);
     try { window.supabaseClient.auth.signOut(); } catch (e) {}
+    // When the dashboard was opened from /admin, return to the public home page.
+    if (window.isAdminRoute() && /(^|\/)admin(\.html)?$/i.test((window.location.pathname || '').replace(/\/+$/, ''))) {
+        window.location.href = '/';
+    }
 };
 
 window.supabaseClient.auth.onAuthStateChange((event, session) => {
-    if (session) {
-        setTimeout(async () => {
-            if (sessionStorage.getItem('adminRequested') === 'true') {
-                const { data } = await window.supabaseClient.from('profiles').select('role').eq('id', session.user.id).maybeSingle();
-                if (data && data.role === 'admin') {
-                    sessionStorage.removeItem('adminRequested');
-                    window.openAdminPanel();
-                } else {
-                    sessionStorage.removeItem('adminRequested');
-                }
-            }
-        }, 400);
-    }
+    if (!session) return;
+    const requested = sessionStorage.getItem('adminRequested') === 'true';
+    // Re-open the dashboard when the user asked for admin, or when this page IS the admin route.
+    if (!requested && !window.isAdminRoute()) return;
+    setTimeout(async () => {
+        if (await verifyAdminSession()) {
+            sessionStorage.removeItem('adminRequested');
+            await window.openAdminPanel();
+            return;
+        }
+        if (!requested) return; // silent for non-admins just browsing /admin
+        sessionStorage.removeItem('adminRequested');
+        alert('This account does not have admin access. Please sign in with an admin account.');
+        window.openAdminLogin();
+    }, 400);
 });
 
 window.switchTab = function (tab) {

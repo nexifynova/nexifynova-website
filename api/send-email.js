@@ -5,50 +5,6 @@ export default async function handler(req, res) {
         return res.status(405).json({ error: 'Method not allowed' });
     }
 
-    const { name, email, phone, message, type } = req.body;
-
-    try {
-        const response = await fetch('https://api.resend.com/emails', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${process.env.RESEND_API_KEY}`
-            },
-            body: JSON.stringify({
-                // Yahan humne aapka verified domain use kiya hai
-                from: 'Nexify Nova <info@nexifynova.co.uk>', 
-                to: ['info@nexifynova.co.uk'], // Yahan aapka email address hai jahan notification aani hai
-                subject: `New ${type} from ${name}`,
-                html: `
-                    <div style="font-family: Arial, sans-serif; padding: 20px; background: #f9f9f9;">
-                        <h2 style="color: #d4a02b;">New ${type} Received</h2>
-                        <p><strong>Name:</strong> ${name}</p>
-                        <p><strong>Email:</strong> ${email}</p>
-                        <p><strong>Phone:</strong> ${phone || 'N/A'}</p>
-                        <p><strong>Details:</strong></p>
-                        <div style="background: #fff; padding: 15px; border-left: 3px solid #d4a02b;">
-                            ${message}
-                        </div>
-                    </div>
-                `
-            })
-        });
-
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.message);
-
-        return res.status(200).json({ success: true, data });
-    } catch (error) {
-        console.error('Resend error:', error);
-        return res.status(500).json({ error: error.message });
-    }
-}// api/send-email.js
-export default async function handler(req, res) {
-    // Sirf POST requests allow karein
-    if (req.method !== 'POST') {
-        return res.status(405).json({ error: 'Method not allowed' });
-    }
-
     // Saare fields destructure karein (Contact, Career aur Order ke liye)
     const { 
         name, email, phone, message, type, 
@@ -76,7 +32,7 @@ export default async function handler(req, res) {
                         ${requirement}
                     </div>
                     <br>
-                    <p><a href="https://www.nexifynova.co.uk/#admin" style="background: #d4a02b; color: #fff; padding: 10px 20px; text-decoration: none; border-radius: 5px;">Login to Admin Panel</a></p>
+                    <p><a href="https://www.nexifynova.co.uk/admin" style="background: #d4a02b; color: #fff; padding: 10px 20px; text-decoration: none; border-radius: 5px;">Login to Admin Panel</a></p>
                 </div>
             `;
         } 
