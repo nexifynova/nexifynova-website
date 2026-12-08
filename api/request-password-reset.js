@@ -18,15 +18,41 @@
 // The response never reveals whether an address exists.
 // ============================================================
 
-const SUPABASE_URL = (process.env.SUPABASE_URL || 'https://wsflwxtmuuauqmsfhnux.supabase.co').replace(/\/+$/, '');
-const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY || '';
-const ANON_KEY = process.env.SUPABASE_ANON_KEY || 'sb_publishable_Y7IodREs-0HHi2BIevgLBQ_WqO63O5I';
-const RESEND_KEY = process.env.RESEND_API_KEY || '';
-const SITE_URL = (process.env.SITE_URL || 'https://www.nexifynova.co.uk').replace(/\/+$/, '');
-const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || 'nexifynova.solutions@gmail.com').trim().toLowerCase();
-const FROM_EMAIL = process.env.RESEND_FROM || 'Nexify Nova <info@nexifynova.co.uk>';
-const REPLY_TO = process.env.RESEND_REPLY_TO || 'info@nexifynova.co.uk';
+// ------------------------------------------------------------
+// Environment (exact Vercel variable names - do not rename)
+//   SUPABASE_SERVICE_ROLE_KEY -> mints the one-time recovery link (RLS bypass)
+//   RESEND_API_KEY            -> sends the branded email
+//   SITE_URL                  -> public origin used in the reset link
+// The literals below are LOCAL DEVELOPMENT ONLY. If a key is missing the
+// endpoint degrades to Supabase's own mailer and says which variable is absent.
+// ------------------------------------------------------------
+const IS_PRODUCTION = process.env.VERCEL_ENV === 'production'
+    || process.env.NODE_ENV === 'production';
+
+const DEV_SUPABASE_URL = 'https://wsflwxtmuuauqmsfhnux.supabase.co';
+const DEFAULT_SITE_URL = 'https://www.nexifynova.co.uk';
+
+function envValue(name) {
+    const raw = process.env[name];
+    return typeof raw === 'string' ? raw.trim() : '';
+}
+
+const SUPABASE_URL = (envValue('SUPABASE_URL') || DEV_SUPABASE_URL).replace(/\/+$/, '');
+// Exact name first; the historical alias stays so older deployments keep working.
+const SERVICE_KEY = envValue('SUPABASE_SERVICE_ROLE_KEY') || envValue('SUPABASE_SERVICE_KEY');
+const RESEND_KEY = envValue('RESEND_API_KEY');
+
+const SITE_URL_RAW = envValue('SITE_URL') || DEFAULT_SITE_URL;
+const SITE_URL = (/^https?:\/\/[^/\s]+/i.test(SITE_URL_RAW) ? SITE_URL_RAW : DEFAULT_SITE_URL).replace(/\/+$/, '');
+
+const ADMIN_EMAIL = (envValue('ADMIN_EMAIL') || 'nexifynova.solutions@gmail.com').toLowerCase();
+const FROM_EMAIL = envValue('RESEND_FROM') || 'Nexify Nova <info@nexifynova.co.uk>';
+const REPLY_TO = envValue('RESEND_REPLY_TO') || 'info@nexifynova.co.uk';
 const RESET_PATH = '/reset-password';
+
+if (IS_PRODUCTION && !envValue('SITE_URL')) {
+    console.warn('request-password-reset: SITE_URL is not set - reset links use ' + DEFAULT_SITE_URL + '.');
+}
 
 const GENERIC_MESSAGE = 'If that email belongs to an admin account, a password reset link is on its way. Please check your inbox and spam folder.';
 
@@ -184,7 +210,12 @@ module.exports = async function handler(req, res) {
     // browser to use Supabase's built-in mailer instead of failing silently.
     if (!SERVICE_KEY) {
         console.warn('request-password-reset: SUPABASE_SERVICE_ROLE_KEY is not set - falling back to the Supabase mailer.');
-        return res.status(200).json({ success: false, fallback: true, message: GENERIC_MESSAGE });
+        return res.status(200).json({
+            success: false,
+            fallback: true,
+            reason: 'SUPABASE_SERVICE_ROLE_KEY missing',
+            message: GENERIC_MESSAGE
+        });
     }
 
     try {
@@ -198,12 +229,22 @@ module.exports = async function handler(req, res) {
 
         if (!RESEND_KEY) {
             console.warn('request-password-reset: RESEND_API_KEY is not set - falling back to the Supabase mailer.');
-            return res.status(200).json({ success: false, fallback: true, message: GENERIC_MESSAGE });
+            return res.status(200).json({
+                success: false,
+                fallback: true,
+                reason: 'RESEND_API_KEY missing',
+                message: GENERIC_MESSAGE
+            });
         }
 
         const resetUrl = await createRecoveryLink(email);
         if (!resetUrl) {
-            return res.status(200).json({ success: false, fallback: true, message: GENERIC_MESSAGE });
+            return res.status(200).json({
+                success: false,
+                fallback: true,
+                reason: 'Supabase could not mint a recovery link',
+                message: GENERIC_MESSAGE
+            });
         }
 
         await sendResetEmail({ to: email, name: (profile && profile.name) || '', resetUrl });

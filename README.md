@@ -4,17 +4,40 @@ A site where we offer for Business web sites and accounting solutions.
 ## Deployment notes
 
 ### Required Vercel environment variables
-| Name | Purpose |
-| --- | --- |
-| `SUPABASE_URL` | Supabase project URL (falls back to the value baked into `api/*`) |
-| `SUPABASE_ANON_KEY` | Public key used for reads |
-| `SUPABASE_SERVICE_ROLE_KEY` | Server-side writes for `api/site-settings.js` and admin password-reset links |
-| `RESEND_API_KEY` | Sends the branded password reset email |
-| `SITE_URL` | Public origin, e.g. `https://nexifynova.co.uk` (used in reset links) |
 
-Endpoints degrade gracefully: without the service-role key the admin panel
-still tries a direct Supabase write, and without `RESEND_API_KEY` the reset
-email is sent by Supabase's own mailer instead.
+The names below are read **verbatim** by the routes in `api/`. Renaming one in
+the Vercel dashboard breaks the matching endpoint, so keep this spelling:
+
+| Name | Read by | Purpose |
+| --- | --- | --- |
+| `SUPABASE_URL` | all `api/*` | Supabase project URL |
+| `SUPABASE_ANON_KEY` | `api/site-settings.js` | Publishable/anon key for public reads |
+| `SUPABASE_SERVICE_ROLE_KEY` | `api/site-settings.js`, `api/request-password-reset.js` | Secret key: bypasses RLS for admin writes and mints recovery links. **Server only** |
+| `RESEND_API_KEY` | `api/send-email.js`, `api/request-password-reset.js` | Sends the notification and password-reset emails |
+| `SITE_URL` | `api/send-email.js`, `api/request-password-reset.js` | Public origin used server-side to build links, e.g. `https://www.nexifynova.co.uk` |
+
+Optional overrides: `RESEND_FROM`, `RESEND_REPLY_TO`, `ADMIN_EMAIL`.
+
+Copy `.env.example` to `.env.local` for local development (`.env*` is
+gitignored; only `.env.example` is tracked).
+
+**Production has no hardcoded fallback for the two keys.** If a key is missing
+the endpoint answers `503` with `code: "config_missing"` and the exact variable
+name instead of silently authenticating with a stale built-in value. The
+literals that remain in `api/*` are local-development only.
+
+**`SITE_URL` is server-side only.** The browser cannot read it, so client code
+builds redirects from `window.location.origin` (`js/password-reset.js`). Use the
+canonical host the site actually serves: the apex domain
+(`https://nexifynova.co.uk/...`) answers with a `308` redirect to
+`https://www.nexifynova.co.uk/...`, so a reset link built on the apex costs an
+extra hop. Also add the same origin to **Supabase → Authentication → URL
+Configuration → Redirect URLs**, otherwise Supabase discards `redirect_to`.
+
+Graceful degradation: without the service-role key the admin panel still tries
+a direct Supabase write (needs the migration below), the reset route falls back
+to Supabase's own mailer (`{ fallback: true, reason }`), and `api/send-email.js`
+returns `503 config_missing` instead of calling Resend with `Bearer undefined`.
 
 ### One-time database fix
 Run `supabase/migrations/20261209_site_settings_policies.sql` in the Supabase

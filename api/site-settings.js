@@ -13,9 +13,43 @@
 //   and the row is read back + verified before we answer "success".
 // ============================================================
 
-const SUPABASE_URL = (process.env.SUPABASE_URL || 'https://wsflwxtmuuauqmsfhnux.supabase.co').replace(/\/+$/, '');
-const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY || '';
-const ANON_KEY = process.env.SUPABASE_ANON_KEY || 'sb_publishable_Y7IodREs-0HHi2BIevgLBQ_WqO63O5I';
+// ------------------------------------------------------------
+// Environment (exact Vercel variable names - do not rename)
+//   SUPABASE_URL                -> project URL
+//   SUPABASE_ANON_KEY           -> publishable key, used for public reads
+//   SUPABASE_SERVICE_ROLE_KEY   -> secret key, bypasses RLS for writes
+//
+// The baked-in values below are LOCAL DEVELOPMENT ONLY. In production a
+// missing key must fail loudly (503 config_missing naming the variable)
+// instead of silently authenticating with a stale built-in key: that
+// failure mode is invisible and impossible to diagnose from the browser.
+// ------------------------------------------------------------
+const IS_PRODUCTION = process.env.VERCEL_ENV === 'production'
+    || process.env.NODE_ENV === 'production';
+
+const DEV_SUPABASE_URL = 'https://wsflwxtmuuauqmsfhnux.supabase.co';
+const DEV_ANON_KEY = 'sb_publishable_Y7IodREs-0HHi2BIevgLBQ_WqO63O5I';
+
+function envValue(name) {
+    const raw = process.env[name];
+    return typeof raw === 'string' ? raw.trim() : '';
+}
+
+const SUPABASE_URL = (envValue('SUPABASE_URL') || DEV_SUPABASE_URL).replace(/\/+$/, '');
+// Exact name first; the historical alias stays so older deployments keep working.
+const SERVICE_KEY = envValue('SUPABASE_SERVICE_ROLE_KEY') || envValue('SUPABASE_SERVICE_KEY');
+const ANON_KEY = envValue('SUPABASE_ANON_KEY') || (IS_PRODUCTION ? '' : DEV_ANON_KEY);
+// Either key can act as the `apikey` header (Supabase accepts both); the secret
+// key is preferred because it can also read profiles and bypass RLS.
+const API_KEY = SERVICE_KEY || ANON_KEY;
+
+if (IS_PRODUCTION && !envValue('SUPABASE_URL')) {
+    console.warn('site-settings: SUPABASE_URL is not set - falling back to the built-in project URL.');
+}
+if (IS_PRODUCTION && !SERVICE_KEY) {
+    console.warn('site-settings: SUPABASE_SERVICE_ROLE_KEY is not set - writes rely on the user token + RLS policies.');
+}
+
 const SETTINGS_ID = 1;
 
 const ALLOWED_SECTIONS = ['testimonials', 'showcase'];
@@ -37,8 +71,7 @@ function authHeaders(key, token) {
 }
 
 function adminHeaders(token) {
-    const key = SERVICE_KEY || ANON_KEY;
-    return authHeaders(key, SERVICE_KEY ? SERVICE_KEY : token);
+    return authHeaders(API_KEY, SERVICE_KEY ? SERVICE_KEY : token);
 }
 
 function asString(value, max) {
@@ -83,7 +116,7 @@ function sanitizePayload(body, existing) {
 async function readSettings() {
     const url = `${SUPABASE_URL}/rest/v1/site_settings?select=*&id=eq.${SETTINGS_ID}&limit=1`;
     const res = await fetch(url, {
-        headers: authHeaders(SERVICE_KEY || ANON_KEY),
+        headers: authHeaders(API_KEY),
         cache: 'no-store'
     });
     if (!res.ok) throw new Error(`Read failed (${res.status}): ${await res.text()}`);
@@ -105,7 +138,9 @@ async function getTokenUser(token) {
     let res;
     try {
         res = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
-            headers: { apikey: ANON_KEY, Authorization: `Bearer ${token}` },
+            // Publishable key is the documented `apikey` for a user JWT; the
+            // secret key is a valid substitute when only that one is set.
+            headers: { apikey: ANON_KEY || API_KEY, Authorization: `Bearer ${token}` },
             cache: 'no-store'
         });
     } catch (error) {
@@ -177,8 +212,24 @@ async function writeSettings(payload, token) {
     return Array.isArray(rows) ? rows[0] || null : null;
 }
 
+// A missing key is a deployment fault, not a user error: name the exact Vercel
+// variable so the operator can fix it instead of guessing at a silent 401.
+const MISSING_KEY_HELP = 'SUPABASE_ANON_KEY (or SUPABASE_SERVICE_ROLE_KEY)';
+
+function configError(res, missing) {
+    console.error('site-settings: missing environment variable(s):', missing.join(', '));
+    return res.status(503).json({
+        error: `Server configuration is incomplete. Add ${missing.join(' and ')} in Vercel -> `
+             + 'Settings -> Environment Variables (Production + Preview), then redeploy.',
+        code: 'config_missing',
+        missing
+    });
+}
+
 async function handler(req, res) {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+
+    if (!API_KEY) return configError(res, [MISSING_KEY_HELP]);
 
     // ---------- GET: public settings, never cached ----------
     if (req.method === 'GET' || req.method === 'HEAD') {
