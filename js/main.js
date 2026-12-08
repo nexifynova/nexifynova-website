@@ -273,15 +273,23 @@ async function fetchUserProfile(userId) {
     } catch (err) { console.error("Error fetching profile:", err); }
 }
 
+function markAuthReady() {
+    // Un-gates the auth-only navbar entries once the real session is known
+    // (see html.auth-loading in css/style.css). Prevents "Sign In" from
+    // flashing for a signed-in admin and vice versa.
+    document.documentElement.classList.remove('auth-loading');
+}
+
 function updateNavbarUser() {
     const label = document.getElementById('userDropdownLabel');
-    const loginItem = document.querySelector('#userDropdownMenu li:nth-child(1)');
-    const registerItem = document.querySelector('#userDropdownMenu li:nth-child(2)');
+    const loginItem = document.getElementById('loginDropdownItem');
+    const registerItem = document.getElementById('registerDropdownItem');
     const divider = document.getElementById('dropdownDivider');
     const empDashItem = document.getElementById('employeeDashboardDropdownItem');
     const profileItem = document.getElementById('profileDropdownItem');
     const logoutItem = document.getElementById('logoutDropdownItem');
 
+    markAuthReady();
     if (!label) return;
 
     if (currentUser) {
@@ -989,79 +997,10 @@ if(careerF) {
 // 10. SITE SETTINGS APPLY
 // ============================================================
 async function loadAndApplySettings() {
-    try {
-        const { data, error } = await window.supabaseClient.from('site_settings').select('*').eq('id', 1).maybeSingle();
-        if (error || !data) return;
-
-        const hiddenNavs = data.nav_items || [];
-        const savedOrder = data.nav_order;
-        const hiddenSecs = data.hidden_sections || [];
-        const contactInfo = data.contact_info || {};
-
-        if (savedOrder && savedOrder.length > 0) {
-            const container = document.getElementById('dynamicNavContainer');
-            if (container) {
-                const children = Array.from(container.children);
-                children.sort((a, b) => {
-                    const indexA = savedOrder.indexOf(a.id);
-                    const indexB = savedOrder.indexOf(b.id);
-                    if (indexA === -1) return 1;
-                    if (indexB === -1) return -1;
-                    return indexA - indexB;
-                });
-                children.forEach(child => container.appendChild(child));
-            }
-        }
-
-        hiddenNavs.forEach(id => {
-            document.querySelectorAll(`[id="${id}"]`).forEach(el => { el.style.display = 'none'; });
-        });
-
-        hiddenSecs.forEach(id => {
-            const el = document.getElementById(id);
-            if (el) el.style.display = 'none';
-        });
-
-        const logoAlign = contactInfo.logo_align || 'center';
-        const navAlign = contactInfo.nav_align || 'center';
-
-        const topRow = document.querySelector('.navbar-top-row');
-        if (topRow) topRow.style.justifyContent = logoAlign === 'left' ? 'flex-start' : (logoAlign === 'right' ? 'flex-end' : 'center');
-
-        const navContainer = document.getElementById('dynamicNavContainer');
-        if (navContainer) navContainer.style.justifyContent = navAlign === 'left' ? 'flex-start' : (navAlign === 'right' ? 'flex-end' : 'center');
-
-        if (contactInfo) {
-            const updateText = (id, value, isLink = false) => {
-                const el = document.getElementById(id);
-                if (el && value) {
-                    el.textContent = value;
-                    if (isLink) {
-                        if (id.includes('email')) el.href = `mailto:${value}`;
-                        if (id.includes('website')) el.href = value.startsWith('http') ? value : `https://${value}`;
-                    }
-                }
-            };
-            updateText('contact-address', contactInfo.address);
-            updateText('contact-phone1', contactInfo.phone1);
-            updateText('contact-phone2', contactInfo.phone2);
-            updateText('contact-email1', contactInfo.email1, true);
-            updateText('contact-email2', contactInfo.email2, true);
-            updateText('contact-website', contactInfo.website, true);
-
-            updateText('modal-contact-address', contactInfo.address);
-            updateText('modal-contact-phone1', contactInfo.phone1);
-            updateText('modal-contact-phone2', contactInfo.phone2);
-            updateText('modal-contact-email1', contactInfo.email1, true);
-            updateText('modal-contact-email2', contactInfo.email2, true);
-            updateText('modal-contact-website', contactInfo.website, true);
-
-            updateText('cta-phone1', contactInfo.phone1);
-            updateText('cta-phone2', contactInfo.phone2);
-            updateText('cta-email1', contactInfo.email1, true);
-            updateText('cta-address', contactInfo.address);
-        }
-    } catch (err) { console.error("Error applying settings:", err); }
+    // Rendering + cache-busting live in js/site-settings.js so that hidden
+    // sections never flash on screen before the DB state is known.
+    if (typeof window.refreshSiteSettings === 'function') return window.refreshSiteSettings();
+    return null;
 }
 
 // ============================================================

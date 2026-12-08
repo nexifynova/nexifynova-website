@@ -3,6 +3,7 @@
     { "source": "/admin/(.*)", "destination": "/admin", "permanent": false }
   ],
   "rewrites": [
-    { "source": "/admin", "destination": "/index.html" }
+    { "source": "/admin", "destination": "/index.html" },
+    { "source": "/reset-password", "destination": "/reset-password.html" }
   ]
 }

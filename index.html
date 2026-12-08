@@ -11,54 +11,31 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css" />
     
     <link rel="stylesheet" href="css/style.css" />
+    <link rel="stylesheet" href="css/pages.css" />
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-    
-    <style>
-        .password-wrapper { position: relative; }
-        .password-wrapper input { padding-right: 40px; }
-        .password-toggle { position: absolute; right: 15px; top: 50%; transform: translateY(-50%); cursor: pointer; color: var(--text-muted); z-index: 10; }
-        .password-toggle:hover { color: var(--accent-gold); }
 
-        /* Blue Heartbeat Animation */
-        @keyframes heartbeat {
-            0% { transform: scale(1); box-shadow: 0 0 0 0 rgba(52, 152, 219, 0.7); }
-            50% { transform: scale(1.05); box-shadow: 0 0 0 10px rgba(52, 152, 219, 0); }
-            100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(52, 152, 219, 0); }
-        }
-        .btn-pulse-blue {
-            background-color: #3498db !important;
-            color: white !important;
-            border-color: #3498db !important;
-            animation: heartbeat 1.5s infinite;
-        }
+    <script>
+        // ------------------------------------------------------------
+        // NO-FOUC BOOTSTRAP (runs before the first paint)
+        // Sections controlled from the admin panel, and every auth-only
+        // navbar button, stay hidden until the real state is verified in
+        // js/site-settings.js / js/main.js.
+        // ------------------------------------------------------------
+        (function () {
+            var root = document.documentElement;
+            root.classList.add('settings-loading', 'auth-loading');
 
-        /* Invoice Print Styles */
-        .invoice-box {
-            background: #fff; color: #333; padding: 40px; border-radius: 8px;
-            max-width: 800px; margin: 0 auto; font-family: 'Inter', sans-serif;
-            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
-        }
-        .invoice-header { display: flex; justify-content: space-between; border-bottom: 2px solid #d4a02b; padding-bottom: 20px; margin-bottom: 20px; }
-        .invoice-header h2 { color: #d4a02b; font-size: 2rem; margin: 0; }
-        .invoice-header p { margin: 2px 0; color: #666; }
-        .invoice-details { display: flex; justify-content: space-between; margin-bottom: 30px; }
-        .invoice-details div { width: 45%; }
-        .invoice-details h4 { margin-bottom: 5px; color: #333; border-bottom: 1px solid #ddd; padding-bottom: 5px; }
-        .invoice-table { width: 100%; border-collapse: collapse; margin-bottom: 30px; }
-        .invoice-table th, .invoice-table td { padding: 12px; text-align: left; border-bottom: 1px solid #ddd; }
-        .invoice-table th { background: #f9f9f9; color: #555; }
-        .invoice-total { text-align: right; font-size: 1.2rem; font-weight: bold; margin-top: 20px; color: #333; }
-        .invoice-total span { color: #d4a02b; }
+            window.NEXIFY_SETTINGS_CACHE_KEY = 'nexify_site_settings_v1';
 
-        @media print {
-            body * { visibility: hidden; }
-            #invoiceModal, #invoiceModal * { visibility: visible; }
-            #invoiceModal { position: absolute; left: 0; top: 0; width: 100%; background: #fff; padding: 0; display: block !important; }
-            .invoice-box { box-shadow: none; border: none; padding: 0; max-width: 100%; }
-            .modal-close-btn, .no-print { display: none !important; }
-            .page-modal { background: #fff !important; }
-        }
-    </style>
+            // Safety net: never leave the page gated if the network hangs.
+            setTimeout(function () {
+                root.classList.remove('settings-loading');
+            }, 4000);
+            setTimeout(function () {
+                root.classList.remove('auth-loading');
+            }, 6000);
+        })();
+    </script>
 </head>
 <body>
 
@@ -155,8 +132,8 @@
                                     <i class="fas fa-chevron-down chevron"></i>
                                 </button>
                                 <ul class="dropdown-menu" id="userDropdownMenu">
-                                    <li><a href="#" onclick="openPageModal('loginPage'); closeUserDropdown(); return false;"><i class="fas fa-sign-in-alt"></i> Sign In</a></li>
-                                    <li><a href="#" onclick="openPageModal('registerPage'); closeUserDropdown(); return false;"><i class="fas fa-user-plus"></i> Register New User</a></li>
+                                    <li id="loginDropdownItem"><a href="#" onclick="openPageModal('loginPage'); closeUserDropdown(); return false;"><i class="fas fa-sign-in-alt"></i> Sign In</a></li>
+                                    <li id="registerDropdownItem"><a href="#" onclick="openPageModal('registerPage'); closeUserDropdown(); return false;"><i class="fas fa-user-plus"></i> Register New User</a></li>
                                     <li class="divider" id="dropdownDivider" style="display:none;"></li>
                                     <li><a href="#" onclick="openEmployeeDashboard(); closeUserDropdown(); return false;" id="employeeDashboardDropdownItem" style="display:none;"><i class="fas fa-chart-line"></i> My Dashboard</a></li>
                                     <li><a href="#" onclick="openPageModal('profilePage'); closeUserDropdown(); return false;" id="profileDropdownItem" style="display:none;"><i class="fas fa-id-card"></i> Profile</a></li>
@@ -212,7 +189,7 @@
         </div>
     </section>
 
-    <section class="showcase" id="showcase">
+    <section class="showcase" id="showcase" data-section-key="showcase">
         <div class="container">
             <h2 class="section-title">Our <span>Solutions</span> in Action</h2>
             <p class="section-desc">Real systems that we build for businesses like yours.</p>
@@ -242,7 +219,7 @@
         </div>
     </section>
 
-    <section class="testimonials" id="testimonials">
+    <section class="testimonials" id="testimonials" data-section-key="testimonials">
         <div class="container">
             <h2 class="section-title">What Our <span>Clients</span> Say</h2>
             <p class="section-desc">Real feedback from real businesses we've helped transform.</p>
@@ -902,10 +879,11 @@
                     <p style="font-size:0.85rem; margin-bottom:15px; color:var(--text-muted);">Tick to hide, and Drag the boxes to reorder the menu.</p>
                     <div id="navControlList" style="display:flex; flex-direction:column; gap:8px; margin-bottom:20px;"></div>
                     <h3>🙈 Hide Sections</h3>
-                    <div style="display:flex; gap:20px; margin-bottom:20px;">
+                    <div style="display:flex; gap:20px; margin-bottom:12px;">
                         <label style="display:flex; gap:8px; align-items:center;"><input type="checkbox" id="toggleTestimonials" /> Hide Testimonials</label>
                         <label style="display:flex; gap:8px; align-items:center;"><input type="checkbox" id="toggleShowcase" /> Hide Solutions</label>
                     </div>
+                    <p id="settingsLiveStatus" style="font-size:0.8rem; margin-bottom:20px; color:var(--text-muted);">Loading current database state…</p>
                     <h3>📞 Contact Information Settings</h3>
                     <p style="font-size:0.85rem; margin-bottom:15px; color:var(--text-muted);">Change these details and they will update across the website.</p>
                     <div class="form-group"><label>Address</label><input type="text" id="set-address" placeholder="Berkeley square House, London W1J 6JD" /></div>
@@ -1050,10 +1028,48 @@
                         <label for="loginPassword">Password *</label>
                         <div class="password-wrapper"><input type="password" id="loginPassword" required placeholder="Enter your password" /><i class="fas fa-eye password-toggle" onclick="togglePasswordVisibility('loginPassword', this)"></i></div>
                     </div>
+                    <div class="auth-helper-row">
+                        <button type="button" class="auth-link-btn" onclick="openForgotPassword(); return false;"><i class="fas fa-key"></i> Forgot Password?</button>
+                    </div>
                     <button type="submit" class="btn btn-primary" style="width:100%;justify-content:center;">Sign In</button>
                 </form>
                 <div id="loginError" style="display:none;margin-top:16px;padding:12px;background:rgba(220,53,69,0.15);border-radius:var(--radius-sm);color:#dc3545;">Invalid email or password.</div>
                 <p style="margin-top:20px;text-align:center;color:var(--text-secondary);">Don't have an account? <a href="#" onclick="closePageModal('loginPage'); openPageModal('registerPage'); return false;" style="color:var(--accent-gold);font-weight:600;">Register here</a>.</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- FORGOT PASSWORD PAGE MODAL -->
+    <div id="forgotPasswordPage" class="page-modal">
+        <button class="modal-close-btn" onclick="closePageModal('forgotPasswordPage')">&times;</button>
+        <nav class="navbar" style="position:relative;background:var(--bg-secondary);border-bottom:1px solid var(--border-subtle);">
+            <div class="container">
+                <a href="#" class="logo-wrapper" onclick="closePageModal('forgotPasswordPage'); scrollToTop();"><img src="https://i.ibb.co/6GdkxBh/Chat-GPT-Image-Sep-1-2026-10-26-24-AM.png" alt="Nexify Nova Logo" class="logo-img" /><div><div class="brand-name">NEXIFY <span>NOVA</span></div><div class="brand-tagline">Digital Business Solutions</div></div></a>
+                <ul class="nav-links" style="display:flex; margin-left:auto; border:none; width:auto; padding-top:0;">
+                    <li id="nav-home"><a href="#" onclick="closePageModal('forgotPasswordPage'); scrollToTop();"><i class="fas fa-home"></i> Home</a></li>
+                    <li><a href="#" onclick="closePageModal('forgotPasswordPage'); openPageModal('loginPage'); return false;"><i class="fas fa-sign-in-alt"></i> Sign In</a></li>
+                </ul>
+            </div>
+        </nav>
+        <div class="modal-page-hero">
+            <img src="https://images.pexels.com/photos/3184292/pexels-photo-3184292.jpeg?auto=compress&cs=tinysrgb&w=1260&h=750&dpr=2" alt="Forgot Password" />
+            <div class="page-title-overlay"><h1>Reset <span>Password</span></h1><p>We'll email you a secure reset link</p></div>
+        </div>
+        <div class="modal-page-content" style="max-width: 520px;">
+            <div class="content-text">
+                <div style="margin-bottom:18px;padding:14px 16px;background:rgba(212,160,43,0.12);border:1px solid var(--accent-gold);border-radius:var(--radius-sm);">
+                    <strong style="color:var(--accent-gold);"><i class="fas fa-shield-alt"></i> Admin Access</strong>
+                    <div style="font-size:0.9rem;color:var(--text-secondary);margin-top:4px;">Reset links are issued to admin accounts only. Enter the email address of your admin account.</div>
+                </div>
+                <form id="forgotPasswordForm" novalidate>
+                    <div class="form-group">
+                        <label for="forgotEmail">Admin Email Address *</label>
+                        <input type="email" id="forgotEmail" required placeholder="nexifynova.solutions@gmail.com" autocomplete="username" />
+                    </div>
+                    <button type="submit" id="forgotSubmitBtn" class="btn btn-primary" style="width:100%;justify-content:center;"><i class="fas fa-paper-plane"></i> Send Reset Link</button>
+                </form>
+                <div class="auth-status" id="forgotPasswordStatus" role="status" aria-live="polite"></div>
+                <p style="margin-top:20px;text-align:center;color:var(--text-secondary);">Remembered it? <a href="#" onclick="closePageModal('forgotPasswordPage'); openPageModal('loginPage'); return false;" style="color:var(--accent-gold);font-weight:600;">Back to Sign In</a>.</p>
             </div>
         </div>
     </div>
@@ -1095,7 +1111,9 @@
     <a href="https://wa.me/923493709850" target="_blank" class="whatsapp-float" aria-label="Chat on WhatsApp"><i class="fab fa-whatsapp"></i></a>
 
     <script src="js/supabase-config.js"></script>
+    <script src="js/site-settings.js"></script>
     <script src="js/main.js"></script>
     <script src="js/admin.js"></script>
+    <script src="js/password-reset.js"></script>
 </body>
 </html>

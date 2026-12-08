@@ -549,6 +549,36 @@ body.light-mode .user-dropdown .dropdown-trigger:hover {
     margin: 4px 12px;
 }
 
+/* ============================================================
+   NO-FOUC GATING
+   ------------------------------------------------------------
+   index.html adds `settings-loading` / `auth-loading` on <html>
+   before the first paint (inline bootstrap), and js/site-settings.js
+   + js/main.js remove them once the real state is verified.
+   Result: admin-hidden sections and auth-only navbar buttons are
+   never shown for a split second.
+   ============================================================ */
+html.settings-loading [data-section-key],
+html.settings-loading #dynamicNavContainer {
+    visibility: hidden !important;
+}
+html.auth-loading #userDropdownLabel {
+    visibility: hidden;
+}
+html.auth-loading #userDropdownMenu > li {
+    display: none !important;
+}
+
+/* Auth-dependent dropdown entries: hidden until JS shows the right ones. */
+#loginDropdownItem,
+#registerDropdownItem,
+#profileDropdownItem,
+#employeeDashboardDropdownItem,
+#logoutDropdownItem,
+#dropdownDivider {
+    display: none;
+}
+
 /* ===== HERO & TRUST BAR ===== */
 .hero {
     padding: 100px 0 80px;
@@ -702,7 +732,14 @@ body.light-mode .user-dropdown .dropdown-trigger:hover {
     height: 300px; overflow: hidden; background: var(--bg-secondary);
     position: relative; display: flex; align-items: center; justify-content: center; cursor: pointer;
 }
-.project-card .project-image img { width: 100%; height: 100%; object-fit: cover; transition: transform 0.5s ease; }
+.project-card .project-image img {
+    width: 100%;
+    height: 100%;
+    /* Contain (not cover) so project screenshots/dashboards are never cropped */
+    object-fit: contain;
+    object-position: center;
+    transition: transform 0.5s ease;
+}
 .project-card:hover .project-image img { transform: scale(1.03); }
 .project-card .project-image .project-badge {
     position: absolute; top: 14px; right: 14px; background: var(--accent-gold);
@@ -1133,11 +1170,13 @@ body.light-mode .page-modal .modal-close-btn { background: rgba(245, 245, 240, 0
    FIX FOR PROJECT & BLOG IMAGE SIZES (Uniform Grid)
    ============================================================ */
 
-/* Projects Images Fix */
+/* Projects Images Fix (contain = no cropping of dashboards/screenshots) */
 .project-card > img {
     width: 100% !important;
     height: 300px !important;
-    object-fit: cover !important;
+    object-fit: contain !important;
+    object-position: center !important;
+    background: var(--bg-secondary);
     border-radius: var(--radius-md) var(--radius-md) 0 0;
     transition: transform 0.5s ease;
 }

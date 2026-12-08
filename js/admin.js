@@ -1002,6 +1002,18 @@ async function loadApplications() {
     `).join('');
 }
 
+// Shows the state that is ACTUALLY stored in the database, so the admin can
+// see immediately whether a toggle persisted or was silently rejected.
+function updateSettingsLiveStatus(hiddenSecs) {
+    const el = document.getElementById('settingsLiveStatus');
+    if (!el) return;
+    const hidden = hiddenSecs || [];
+    el.textContent = 'Database now says — Testimonials: '
+        + (hidden.includes('testimonials') ? 'HIDDEN' : 'visible')
+        + ' • Solutions: ' + (hidden.includes('showcase') ? 'HIDDEN' : 'visible');
+    el.style.color = hidden.length ? 'var(--accent-gold)' : 'var(--text-muted)';
+}
+
 async function loadSettings() {
     try {
         const { data } = await window.supabaseClient.from('site_settings').select('*').eq('id', 1).maybeSingle();
@@ -1020,9 +1032,49 @@ async function loadSettings() {
         const hiddenSecs = data.hidden_sections || [];
         const tT = document.getElementById('toggleTestimonials'); if (tT) tT.checked = hiddenSecs.includes('testimonials');
         const tS = document.getElementById('toggleShowcase'); if (tS) tS.checked = hiddenSecs.includes('showcase');
+        updateSettingsLiveStatus(hiddenSecs);
 
         buildNavControlList(data.nav_items || [], data.nav_order || []);
     } catch (err) { console.error('loadSettings:', err); }
+}
+
+// Save the Site Settings tab.
+// Primary path: /api/site-settings (service-role write + read-back verification).
+// Fallback: direct Supabase write, still verified so a silent RLS block can
+// never masquerade as a successful save again.
+async function persistSiteSettings(payload) {
+    try {
+        const { data: { session } } = await window.supabaseClient.auth.getSession();
+        if (session && session.access_token) {
+            const res = await fetch('/api/site-settings', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${session.access_token}`
+                },
+                body: JSON.stringify(payload)
+            });
+            // 404/405 => endpoint not deployed (static preview), use the fallback.
+            if (res.status !== 404 && res.status !== 405) {
+                const json = await res.json().catch(() => ({}));
+                if (res.ok && json.settings) return { settings: json.settings };
+                return { error: json.error || `Server responded with ${res.status}` };
+            }
+        }
+    } catch (err) {
+        console.warn('site settings API unavailable, falling back to direct write:', err.message);
+    }
+
+    const { error } = await window.supabaseClient
+        .from('site_settings')
+        .upsert(payload, { onConflict: 'id' });
+    if (error) return { error: error.message };
+
+    const { data, error: readError } = await window.supabaseClient
+        .from('site_settings').select('*').eq('id', 1).maybeSingle();
+    if (readError) return { error: readError.message };
+    if (!data) return { error: 'The settings row could not be read back.' };
+    return { settings: data };
 }
 
 window.saveSiteSettings = async function () {
@@ -1049,11 +1101,44 @@ window.saveSiteSettings = async function () {
         if (chk && chk.checked) nav_items.push(id);
     });
 
-    const { error } = await window.supabaseClient.from('site_settings').upsert({
-        id: 1, contact_info, hidden_sections, nav_items, nav_order
-    });
-    if (error) { alert('Error: ' + error.message); return; }
-    alert('✅ Settings saved! Reload the page to see changes.');
+    const btn = document.querySelector('#settingsTab button.btn-primary');
+    const originalLabel = btn ? btn.innerHTML : '';
+    if (btn) { btn.disabled = true; btn.innerHTML = 'Saving...'; }
+
+    try {
+        const result = await persistSiteSettings({
+            id: 1, contact_info, hidden_sections, nav_items, nav_order
+        });
+
+        if (result.error) {
+            alert('❌ Settings were NOT saved.\n\n' + result.error);
+            return;
+        }
+
+        const saved = result.settings || {};
+        const sectionsMatch = JSON.stringify(saved.hidden_sections || []) === JSON.stringify(hidden_sections);
+        const navsMatch = JSON.stringify(saved.nav_items || []) === JSON.stringify(nav_items);
+
+        if (!sectionsMatch || !navsMatch) {
+            alert('❌ The database accepted the request but did not change any row, so nothing was saved.\n\n'
+                + 'Fix: run supabase/migrations/20261209_site_settings_policies.sql in the Supabase SQL editor '
+                + '(or add SUPABASE_SERVICE_ROLE_KEY to the Vercel project) and save again.');
+            return;
+        }
+
+        // Apply immediately and drop the stale local snapshot.
+        if (window.NexifySettings) {
+            window.NexifySettings.clearCache();
+            window.NexifySettings.apply(saved);
+            window.NexifySettings.writeCache(saved);
+        } else if (typeof window.applySiteSettings === 'function') {
+            window.applySiteSettings(saved);
+        }
+        updateSettingsLiveStatus(saved.hidden_sections || []);
+        alert('✅ Settings saved and verified.');
+    } finally {
+        if (btn) { btn.disabled = false; btn.innerHTML = originalLabel; }
+    }
 };
 
 window.buildNavControlList = async function (hiddenNavs, order) {
