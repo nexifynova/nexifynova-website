@@ -25,14 +25,18 @@ window.openAdminLogin = function () {
 };
 
 // True only when the signed-in Supabase user has role = 'admin' in profiles.
+// The token is refreshed first: an expired access token makes the profiles read
+// fail (401/403), which used to look exactly like "this account is not admin".
 async function verifyAdminSession() {
     try {
-        const { data: { session } } = await window.supabaseClient.auth.getSession();
-        if (!session) return false;
+        const auth = await getUsableSession(false);
+        if (auth.needsLogin || !auth.session) return false;
+        const session = auth.session;
+
         const { data, error } = await window.supabaseClient
             .from('profiles').select('role').eq('id', session.user.id).maybeSingle();
         if (error) { console.error('Admin role check failed:', error.message); return false; }
-        return !!(data && data.role === 'admin');
+        return !!(data && String(data.role || '').toLowerCase() === 'admin');
     } catch (err) {
         console.error('Admin session check failed:', err);
         return false;
@@ -1038,42 +1042,147 @@ async function loadSettings() {
     } catch (err) { console.error('loadSettings:', err); }
 }
 
-// Save the Site Settings tab.
-// Primary path: /api/site-settings (service-role write + read-back verification).
-// Fallback: direct Supabase write, still verified so a silent RLS block can
-// never masquerade as a successful save again.
-async function persistSiteSettings(payload) {
+// ============================================================
+// SESSION / TOKEN HANDLING FOR THE SETTINGS SAVE
+// ------------------------------------------------------------
+// Supabase access tokens live for ~1 hour. auth.getSession() returns the
+// token stored in the browser *even when it has already expired*, so the POST
+// reached the API with a dead token and every save failed with
+// "Settings were NOT saved. Invalid or expired session".
+// The helpers below guarantee a usable token, refresh + retry once, and only
+// then ask the admin to sign in again (gracefully, not with a raw error).
+// ============================================================
+const TOKEN_LEEWAY_SECONDS = 90;
+const SESSION_EXPIRED_MESSAGE = 'Your sign-in session has expired. Please sign in again and re-save.';
+
+function tokenIsUsable(session) {
+    if (!session || !session.access_token) return false;
+    const expiresAt = Number(session.expires_at || 0);
+    if (!expiresAt) return true; // no expiry information -> let the server judge
+    return (expiresAt - Math.floor(Date.now() / 1000)) > TOKEN_LEEWAY_SECONDS;
+}
+
+// Returns { session } with a token that is valid right now, or
+// { error, needsLogin: true } when only a fresh sign-in can help.
+async function getUsableSession(forceRefresh) {
+    const auth = window.supabaseClient.auth;
+    let session = null;
+
     try {
-        const { data: { session } } = await window.supabaseClient.auth.getSession();
-        if (session && session.access_token) {
-            const res = await fetch('/api/site-settings', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${session.access_token}`
-                },
-                body: JSON.stringify(payload)
-            });
-            // 404/405 => endpoint not deployed (static preview), use the fallback.
-            if (res.status !== 404 && res.status !== 405) {
-                const json = await res.json().catch(() => ({}));
-                if (res.ok && json.settings) return { settings: json.settings };
-                return { error: json.error || `Server responded with ${res.status}` };
-            }
-        }
+        const { data } = await auth.getSession();
+        session = data ? data.session : null;
     } catch (err) {
-        console.warn('site settings API unavailable, falling back to direct write:', err.message);
+        console.warn('getSession failed:', err && err.message);
     }
 
+    if (session && !forceRefresh && tokenIsUsable(session)) return { session };
+    if (!session) return { error: SESSION_EXPIRED_MESSAGE, needsLogin: true };
+    if (!session.refresh_token) return { error: SESSION_EXPIRED_MESSAGE, needsLogin: true };
+
+    try {
+        const { data, error } = await auth.refreshSession({ refresh_token: session.refresh_token });
+        if (error || !data || !data.session || !data.session.access_token) {
+            console.warn('refreshSession failed:', error && error.message);
+            return { error: SESSION_EXPIRED_MESSAGE, needsLogin: true };
+        }
+        return { session: data.session };
+    } catch (err) {
+        console.warn('refreshSession threw:', err && err.message);
+        return { error: SESSION_EXPIRED_MESSAGE, needsLogin: true };
+    }
+}
+
+// 401 / code no_token / code invalid_session == "the token was rejected".
+// A 403 not_admin or a 503 auth_unavailable must NOT trigger a sign-out.
+function isSessionRejection(status, body) {
+    if (status === 401) return true;
+    const code = body && body.code;
+    return code === 'invalid_session' || code === 'no_token';
+}
+
+// Save the Site Settings tab.
+// Primary path: /api/site-settings (verified service-role write).
+// The token is refreshed up-front when stale, and the request is retried once
+// if the server rejects it, so a long-open admin tab no longer breaks saving.
+async function persistSiteSettings(payload) {
+    let auth = await getUsableSession(false);
+    if (auth.needsLogin) return { error: auth.error, needsLogin: true };
+
+    let attempt;
+    try {
+        attempt = await postSettings(payload, auth.session.access_token);
+    } catch (err) {
+        console.warn('site settings API unreachable, using the direct write:', err && err.message);
+        return writeSettingsDirectly(payload);
+    }
+
+    // Token was rejected (expired / rotated / revoked): refresh once and retry.
+    if (isSessionRejection(attempt.res.status, attempt.body)) {
+        auth = await getUsableSession(true);
+        if (auth.needsLogin) return { error: auth.error, needsLogin: true };
+
+        try {
+            attempt = await postSettings(payload, auth.session.access_token);
+        } catch (err) {
+            return { error: 'Could not reach the settings API: ' + (err && err.message), code: 'network' };
+        }
+        if (isSessionRejection(attempt.res.status, attempt.body)) {
+            return { error: SESSION_EXPIRED_MESSAGE, needsLogin: true };
+        }
+    }
+
+    // 404/405 => endpoint not deployed (static preview), use the fallback.
+    if (attempt.res.status === 404 || attempt.res.status === 405) {
+        return writeSettingsDirectly(payload);
+    }
+
+    if (attempt.res.ok && attempt.body && attempt.body.settings) {
+        return { settings: attempt.body.settings, writeMode: attempt.body.write_mode };
+    }
+
+    return {
+        code: attempt.body.code,
+        error: attempt.body.error || `The settings API answered ${attempt.res.status}.`
+    };
+}
+
+async function postSettings(payload, token) {
+    const res = await fetch('/api/site-settings', {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify(payload)
+    });
+    let body = {};
+    try { body = await res.json(); } catch (err) { body = {}; }
+    return { res, body };
+}
+
+// Fallback for static previews / API not deployed: write with the user token
+// and verify the row really changed (a silent RLS block reports no error).
+async function writeSettingsDirectly(payload) {
     const { error } = await window.supabaseClient
         .from('site_settings')
         .upsert(payload, { onConflict: 'id' });
-    if (error) return { error: error.message };
+    if (error) return { error: error.message, code: 'direct_write_failed' };
 
     const { data, error: readError } = await window.supabaseClient
         .from('site_settings').select('*').eq('id', 1).maybeSingle();
-    if (readError) return { error: readError.message };
-    if (!data) return { error: 'The settings row could not be read back.' };
+    if (readError) return { error: readError.message, code: 'direct_read_failed' };
+    if (!data) return { error: 'The settings row could not be read back.', code: 'direct_read_failed' };
+
+    const sameSections = JSON.stringify(data.hidden_sections || []) === JSON.stringify(payload.hidden_sections);
+    const sameNavs = JSON.stringify(data.nav_items || []) === JSON.stringify(payload.nav_items);
+    if (!sameSections || !sameNavs) {
+        return {
+            code: 'rls_blocked',
+            error: 'The database accepted the request but changed 0 rows, so nothing was saved.\n\n'
+                 + 'Fix: run supabase/migrations/20261209_site_settings_policies.sql in the Supabase SQL editor '
+                 + '(or add SUPABASE_SERVICE_ROLE_KEY to the Vercel project) and save again.'
+        };
+    }
     return { settings: data };
 }
 
@@ -1109,6 +1218,15 @@ window.saveSiteSettings = async function () {
         const result = await persistSiteSettings({
             id: 1, contact_info, hidden_sections, nav_items, nav_order
         });
+
+        // Only a fresh sign-in can fix an expired / revoked session.
+        if (result.needsLogin) {
+            alert('❌ Settings were NOT saved.\n\n' + (result.error || SESSION_EXPIRED_MESSAGE)
+                + '\n\nYou will be signed out now - please sign in again and press Save.');
+            try { await window.supabaseClient.auth.signOut(); } catch (err) { /* ignore */ }
+            if (typeof window.openAdminLogin === 'function') window.openAdminLogin();
+            return;
+        }
 
         if (result.error) {
             alert('❌ Settings were NOT saved.\n\n' + result.error);

@@ -91,21 +91,58 @@ async function readSettings() {
     return Array.isArray(rows) ? rows[0] || null : null;
 }
 
-async function getTokenUser(token) {
-    const res = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
-        headers: { apikey: ANON_KEY, Authorization: `Bearer ${token}` },
-        cache: 'no-store'
-    });
-    if (!res.ok) return null;
-    return res.json();
+function clip(text, max) {
+    const value = typeof text === 'string' ? text : '';
+    return value.length > (max || 300) ? value.slice(0, max || 300) : value;
 }
 
+// Ask Supabase who owns this access token.
+// IMPORTANT: an expired / rotated / malformed JWT is answered with **403
+// bad_jwt** by Supabase, not 401, so both must be treated as "session over".
+// A 5xx or a network failure is NOT the user's fault and must never sign
+// them out - it is reported as `auth_unavailable`.
+async function getTokenUser(token) {
+    let res;
+    try {
+        res = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
+            headers: { apikey: ANON_KEY, Authorization: `Bearer ${token}` },
+            cache: 'no-store'
+        });
+    } catch (error) {
+        return { user: null, status: 0, detail: clip(error.message, 200), upstream: true };
+    }
+
+    if (res.ok) {
+        const user = await res.json().catch(() => null);
+        return { user: user && user.id ? user : null, status: res.status, detail: '' };
+    }
+
+    const detail = clip(await res.text().catch(() => ''), 300);
+    return { user: null, status: res.status, detail, upstream: res.status >= 500 };
+}
+
+// Read the role from public.profiles. With the service-role key this always
+// works; with only the user's token it depends on profiles RLS (anon reads
+// return an empty array rather than an error), so the caller falls back to the
+// server-controlled `app_metadata.role` claim.
 async function getProfileRole(userId, token) {
     const url = `${SUPABASE_URL}/rest/v1/profiles?select=role&id=eq.${encodeURIComponent(userId)}&limit=1`;
-    const res = await fetch(url, { headers: adminHeaders(token), cache: 'no-store' });
-    if (!res.ok) return null;
-    const rows = await res.json();
-    return Array.isArray(rows) && rows[0] ? rows[0].role : null;
+    try {
+        const res = await fetch(url, { headers: adminHeaders(token), cache: 'no-store' });
+        if (!res.ok) return null;
+        const rows = await res.json();
+        return Array.isArray(rows) && rows[0] ? rows[0].role : null;
+    } catch (error) {
+        return null;
+    }
+}
+
+// user_metadata is writable by the browser, so it is never trusted for role.
+async function resolveRole(user, token) {
+    const fromTable = await getProfileRole(user.id, token);
+    if (fromTable) return fromTable;
+    const appMeta = user.app_metadata || {};
+    return appMeta.role || null;
 }
 
 async function writeSettings(payload, token) {
@@ -117,7 +154,11 @@ async function writeSettings(payload, token) {
         headers,
         body: JSON.stringify(payload)
     });
-    if (!res.ok) throw new Error(`Write failed (${res.status}): ${await res.text()}`);
+    if (!res.ok) {
+        const error = new Error(`Write failed (${res.status}): ${await res.text()}`);
+        error.status = res.status;
+        throw error;
+    }
 
     let rows = await res.json();
     if (Array.isArray(rows) && rows.length > 0) return rows[0];
@@ -159,15 +200,43 @@ async function handler(req, res) {
     // ---------- POST: admin save ----------
     const authHeader = req.headers.authorization || '';
     const token = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
-    if (!token) return res.status(401).json({ error: 'Missing Authorization bearer token' });
+    if (!token) {
+        return res.status(401).json({
+            error: 'No access token was sent with the save request. Please sign in again.',
+            code: 'no_token'
+        });
+    }
 
     try {
-        const user = await getTokenUser(token);
-        if (!user || !user.id) return res.status(401).json({ error: 'Invalid or expired session' });
+        const auth = await getTokenUser(token);
 
-        const role = await getProfileRole(user.id, token);
-        if (role !== 'admin') {
-            return res.status(403).json({ error: 'Only admin accounts can change site settings' });
+        // Auth service down / rate limited: never blame the admin's session.
+        if (auth.upstream) {
+            console.error('site-settings auth upstream error:', auth.status, auth.detail);
+            return res.status(503).json({
+                error: 'Supabase Auth is temporarily unavailable, so the save was not attempted.',
+                code: 'auth_unavailable',
+                detail: auth.detail
+            });
+        }
+
+        if (!auth.user) {
+            return res.status(401).json({
+                error: 'Invalid or expired session',
+                code: 'invalid_session',
+                detail: auth.detail || `Supabase rejected the token (HTTP ${auth.status})`
+            });
+        }
+
+        const user = auth.user;
+        const role = await resolveRole(user, token);
+        const isAdmin = String(role || '').toLowerCase() === 'admin';
+        if (!isAdmin) {
+            return res.status(403).json({
+                error: 'Only admin accounts can change site settings.',
+                code: 'not_admin',
+                detail: `This account (${user.email || user.id}) has role "${role || 'none'}".`
+            });
         }
 
         const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
@@ -178,7 +247,8 @@ async function handler(req, res) {
         if (!saved) {
             return res.status(403).json({
                 error: 'The database accepted the request but changed 0 rows (row-level security). '
-                     + 'Add SUPABASE_SERVICE_ROLE_KEY to Vercel or run supabase/migrations/20261209_site_settings_policies.sql.'
+                     + 'Add SUPABASE_SERVICE_ROLE_KEY to Vercel or run supabase/migrations/20261209_site_settings_policies.sql.',
+                code: 'rls_blocked'
             });
         }
 
@@ -192,14 +262,30 @@ async function handler(req, res) {
         if (!matches) {
             return res.status(409).json({
                 error: 'Settings were written but did not verify. Run supabase/migrations/20261209_site_settings_policies.sql.',
+                code: 'verify_failed',
                 settings: verified
             });
         }
 
-        return res.status(200).json({ success: true, settings: verified, verified: true });
+        return res.status(200).json({
+            success: true,
+            settings: verified,
+            verified: true,
+            code: 'saved',
+            write_mode: SERVICE_KEY ? 'service-role' : 'user-token'
+        });
     } catch (error) {
         console.error('site-settings POST error:', error.message);
-        return res.status(500).json({ error: error.message || 'Could not save site settings' });
+        // A rejected write (401/403 from PostgREST) is row-level security, not a crash.
+        if (error && (error.status === 401 || error.status === 403)) {
+            return res.status(403).json({
+                error: 'The database rejected the write (row-level security). Run '
+                     + 'supabase/migrations/20261209_site_settings_policies.sql or add SUPABASE_SERVICE_ROLE_KEY.',
+                code: 'rls_blocked',
+                detail: clip(error.message, 300)
+            });
+        }
+        return res.status(500).json({ error: error.message || 'Could not save site settings', code: 'server_error' });
     }
 }
 
