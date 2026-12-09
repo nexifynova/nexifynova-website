@@ -2279,8 +2279,17 @@ function updateDealPaymentStatus() {
         + (key === 'partial' ? ' — balance ' + crmMoney(total - advance) : '');
 }
 
+// inquiries.id is a uuid on a project created by 20261211, but this project's
+// legacy inquiries table uses a bigint identity column. PostgREST returns that
+// as a JSON number while an onclick attribute hands us a string, so every
+// lookup compares stringified ids instead of using === on the raw values.
+function crmFindInquiry(inquiryId) {
+    const wanted = String(inquiryId == null ? '' : inquiryId);
+    return (crmInquiriesCache || []).find(i => String(i.id) === wanted) || null;
+}
+
 window.openDealDoneModal = async function (inquiryId) {
-    const inquiry = (crmInquiriesCache || []).find(i => i.id === inquiryId);
+    const inquiry = crmFindInquiry(inquiryId);
     if (!inquiry) {
         alert('That inquiry is no longer in the list. Please refresh and try again.');
         return;
@@ -2359,7 +2368,7 @@ if (dealDoneForm) {
             return;
         }
 
-        const inquiry = (crmInquiriesCache || []).find(i => i.id === inquiryId);
+        const inquiry = crmFindInquiry(inquiryId);
         const payload = {
             user_id: inquiry ? inquiry.user_id : null,
             service_id: inquiry ? inquiry.service_id : null,

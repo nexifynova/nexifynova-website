@@ -27,9 +27,12 @@
 -- 0. Preconditions -------------------------------------------------
 --    Fail loudly with an actionable message instead of creating a half
 --    wired schema when an earlier phase was skipped.
+--    to_regprocedure (not to_regproc) is used on purpose: to_regproc returns
+--    NULL as soon as the name has more than one overload, and this project
+--    has both public.is_admin() and public.is_admin(uuid).
 do $$
 begin
-    if to_regproc('public.is_admin(uuid)') is null then
+    if to_regprocedure('public.is_admin(uuid)') is null then
         raise exception 'public.is_admin(uuid) is missing — apply 20261209_site_settings_policies.sql first.';
     end if;
     if to_regclass('public.services') is null then
@@ -48,7 +51,9 @@ create table if not exists public.orders (
     order_id_string        text,
     user_id                uuid references auth.users (id) on delete set null,
     service_id             uuid references public.services (id) on delete set null,
-    inquiry_id             uuid references public.inquiries (id) on delete set null,
+    -- inquiry_id is NOT declared here on purpose: its type must match
+    -- public.inquiries.id (uuid on a fresh 20261211 project, bigint on this
+    -- project's legacy inquiries table). Section 1b adds it type-aware.
     total_amount           numeric(12, 2) not null default 0,
     advance_paid           numeric(12, 2) not null default 0,
     payment_status         text default 'unpaid',
@@ -60,7 +65,8 @@ create table if not exists public.orders (
 );
 
 -- 1a. Columns introduced by phase 3 (no-ops on the table created above).
-alter table public.orders add column if not exists inquiry_id uuid;
+--     inquiry_id is added by 1b, because its type has to follow
+--     public.inquiries.id instead of being hard-coded.
 alter table public.orders add column if not exists advance_paid numeric(12, 2) not null default 0;
 alter table public.orders add column if not exists order_details text;
 alter table public.orders add column if not exists party_name text;
@@ -74,8 +80,37 @@ alter table public.orders add column if not exists payment_status text;
 alter table public.orders add column if not exists status text not null default 'in_process';
 
 -- 1b. inquiry_id -> public.inquiries (guarded so re-runs stay quiet).
+--     The column type is copied from public.inquiries.id at run time: this
+--     project's inquiries table is a legacy bigint identity table, while a
+--     project created by 20261211_inquiries_client_orders.sql has uuid. A
+--     hard-coded type would make the foreign key impossible on one of them
+--     ("cannot be implemented: key columns are of incompatible types").
 do $$
+declare
+    inquiry_pk_type text;
 begin
+    select format_type(a.atttypid, a.atttypmod)
+      into inquiry_pk_type
+      from pg_attribute a
+     where a.attrelid = 'public.inquiries'::regclass
+       and a.attname = 'id'
+       and a.attnum > 0
+       and not a.attisdropped;
+
+    if inquiry_pk_type is null then
+        raise exception 'public.inquiries.id not found — cannot link public.orders.inquiry_id.';
+    end if;
+
+    if not exists (
+        select 1 from pg_attribute
+        where attrelid = 'public.orders'::regclass
+          and attname = 'inquiry_id'
+          and attnum > 0
+          and not attisdropped
+    ) then
+        execute format('alter table public.orders add column inquiry_id %s', inquiry_pk_type);
+    end if;
+
     if not exists (
         select 1 from pg_constraint
         where conrelid = 'public.orders'::regclass
@@ -146,10 +181,10 @@ declare
 begin
     perform pg_advisory_xact_lock(hashtext('nexifynova.orders.order_id_string'));
 
-    select coalesce(max((regexp_replace(order_id_string, '^NN-ORD-\d{4}-', ''))::integer), 0) + 1
+    select coalesce(max((regexp_replace(order_id_string, '^NN-ORD-[0-9]{4}-', ''))::integer), 0) + 1
       into next_no
       from public.orders
-     where order_id_string ~ ('^NN-ORD-' || yr || '-\d+$');
+     where order_id_string ~ ('^NN-ORD-' || yr || '-[0-9]+$');
 
     return 'NN-ORD-' || yr || '-' || lpad(next_no::text, 3, '0');
 end $$;
