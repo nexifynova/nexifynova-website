@@ -1497,3 +1497,258 @@ document.addEventListener('DOMContentLoaded', function() {
 window.checkAdminHash = checkAdminHash;
 window.addEventListener('hashchange', checkAdminHash);
 window.addEventListener('popstate', checkAdminHash);
+
+/* ============================================================
+   CLIENT DASHBOARD — SERVICES & ORDER PLACEMENT (CRM phase 2)
+   A client opens "Connect to Company / Place Order" from the profile
+   page, picks an active service and sends an inquiry. The admin panel
+   reads the same rows in the "Orders From Outsider" tab.
+   Tables: public.services / public.offers / public.inquiries
+   SQL:    supabase/migrations/20261211_inquiries_client_orders.sql
+   ============================================================ */
+
+const INQUIRIES_MIGRATION_FILE = 'supabase/migrations/20261211_inquiries_client_orders.sql';
+const INQUIRY_STATUS_LABELS = {
+    pending: 'Pending',
+    in_discussion: 'In Discussion',
+    deal_done: 'Deal Done',
+    cancelled: 'Cancelled'
+};
+const INQUIRY_STATUS_ICONS = {
+    pending: 'fa-hourglass-half',
+    in_discussion: 'fa-comments',
+    deal_done: 'fa-handshake',
+    cancelled: 'fa-ban'
+};
+
+let clientServicesCache = [];
+let clientOffersCache = [];
+
+function escapeClientHtml(value) {
+    return String(value === null || value === undefined ? '' : value)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function clientMoney(value) {
+    const num = Number(value);
+    if (!isFinite(num)) return 'On request';
+    return 'PKR ' + num.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+}
+
+function clientDate(value) {
+    if (!value) return '—';
+    const d = new Date(value);
+    return isNaN(d.getTime()) ? '—' : d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+
+function inquiryStatusPill(status) {
+    const key = String(status || 'pending').toLowerCase();
+    const label = INQUIRY_STATUS_LABELS[key] || 'Pending';
+    const icon = INQUIRY_STATUS_ICONS[key] || INQUIRY_STATUS_ICONS.pending;
+    return `<span class="admin-status-pill ${escapeClientHtml(key)}"><i class="fas ${icon}"></i> ${escapeClientHtml(label)}</span>`;
+}
+
+// getUser() validates (and when needed refreshes) the access token, so an
+// expired session cannot insert a row with a stale user id.
+async function getClientSessionUser() {
+    try {
+        const { data, error } = await window.supabaseClient.auth.getUser();
+        if (error || !data || !data.user) return null;
+        return data.user;
+    } catch (err) {
+        console.error('Could not read the signed-in user:', err);
+        return null;
+    }
+}
+
+async function loadClientServices() {
+    const grid = document.getElementById('clientServicesGrid');
+    if (!grid) return;
+    grid.innerHTML = '<p class="admin-table-empty">Loading services…</p>';
+
+    const [servicesRes, offersRes] = await Promise.all([
+        window.supabaseClient.from('services').select('*').eq('is_active', true).order('created_at', { ascending: false }),
+        window.supabaseClient.from('offers').select('*')
+    ]);
+
+    if (servicesRes.error) {
+        grid.innerHTML = `<p class="admin-table-empty admin-table-error">${escapeClientHtml(servicesRes.error.message || 'Could not load services.')}<br><small>If the tables do not exist yet, run ${escapeClientHtml(INQUIRIES_MIGRATION_FILE)} in the Supabase SQL Editor.</small></p>`;
+        return;
+    }
+
+    clientServicesCache = servicesRes.data || [];
+    clientOffersCache = offersRes.data || [];
+
+    if (!clientServicesCache.length) {
+        grid.innerHTML = '<p class="admin-table-empty">No services are available right now. Please check back soon or contact us directly.</p>';
+        return;
+    }
+
+    const offerById = {};
+    clientOffersCache.forEach(o => { offerById[o.id] = o; });
+
+    grid.innerHTML = clientServicesCache.map(service => {
+        const offer = service.offer_id ? offerById[service.offer_id] : null;
+        const badge = offer
+            ? `<span class="offer-badge"><i class="fas fa-tag"></i> ${escapeClientHtml(offer.discount_text || offer.title || 'Special offer')}</span>`
+            : '';
+        return `
+            <div class="client-service-card">
+                ${badge}
+                <h3>${escapeClientHtml(service.name || 'Service')}</h3>
+                <p class="service-desc">${escapeClientHtml(service.description || 'Contact us for the full scope of this service.')}</p>
+                <div class="service-price-row">
+                    <span class="service-price-label">Starting from</span>
+                    <span class="service-price">${clientMoney(service.base_price)}</span>
+                </div>
+                <button type="button" class="btn btn-primary" onclick="openInquiryForm('${escapeClientHtml(service.id)}')"><i class="fas fa-paper-plane"></i> Inquire / Order Now</button>
+            </div>`;
+    }).join('');
+}
+window.loadClientServices = loadClientServices;
+
+async function loadClientInquiries() {
+    const list = document.getElementById('clientInquiriesList');
+    if (!list) return;
+
+    const user = await getClientSessionUser();
+    if (!user) {
+        list.innerHTML = '<p class="admin-table-empty">Sign in to see your inquiries.</p>';
+        return;
+    }
+
+    list.innerHTML = '<p class="admin-table-empty">Loading your inquiries…</p>';
+    const { data, error } = await window.supabaseClient
+        .from('inquiries')
+        .select('id, service_id, message, status, created_at')
+        .eq('user_id', user.id)
+        .order('created_at', { ascending: false });
+
+    if (error) {
+        list.innerHTML = `<p class="admin-table-empty admin-table-error">${escapeClientHtml(error.message || 'Could not load your inquiries.')}<br><small>If the table does not exist yet, run ${escapeClientHtml(INQUIRIES_MIGRATION_FILE)} in the Supabase SQL Editor.</small></p>`;
+        return;
+    }
+
+    if (!data || !data.length) {
+        list.innerHTML = '<p class="admin-table-empty">You have not sent an inquiry yet. Pick a service above and place your first order.</p>';
+        return;
+    }
+
+    const serviceById = {};
+    (clientServicesCache || []).forEach(s => { serviceById[s.id] = s; });
+
+    list.innerHTML = data.map(item => {
+        const service = item.service_id ? serviceById[item.service_id] : null;
+        return `
+            <div class="client-inquiry-card">
+                <div class="inquiry-top">
+                    <span class="inquiry-service">${escapeClientHtml(service && service.name ? service.name : 'Service inquiry')}</span>
+                    <span class="inquiry-date">${clientDate(item.created_at)}</span>
+                    ${inquiryStatusPill(item.status)}
+                </div>
+                <p class="inquiry-message">${escapeClientHtml(item.message || '')}</p>
+            </div>`;
+    }).join('');
+}
+
+// Entry point behind the "Connect to Company / Place Order" button.
+window.openClientServices = async function () {
+    const user = await getClientSessionUser();
+    if (!user) {
+        closePageModal('profilePage');
+        openPageModal('loginPage');
+        setAuthStatus('loginStatus', 'info', 'Please sign in to connect with the company and place an order.');
+        return;
+    }
+    openPageModal('clientServicesPage');
+    await Promise.all([loadClientServices(), loadClientInquiries()]);
+};
+
+window.openInquiryForm = function (serviceId) {
+    const service = (clientServicesCache || []).find(s => s.id === serviceId);
+    if (!service) {
+        alert('That service is no longer available. Please refresh the list.');
+        return;
+    }
+
+    let offerText = 'No offer attached';
+    if (service.offer_id) {
+        const offer = (clientOffersCache || []).find(o => o.id === service.offer_id);
+        if (offer) offerText = offer.discount_text || offer.title || 'Special offer';
+    }
+
+    document.getElementById('inquiryServiceId').value = service.id;
+    document.getElementById('inquiryServiceName').value = service.name || 'Service';
+    document.getElementById('inquiryServicePrice').value = clientMoney(service.base_price);
+    document.getElementById('inquiryServiceOffer').value = offerText;
+
+    const messageField = document.getElementById('inquiryMessage');
+    if (messageField) messageField.value = '';
+    const success = document.getElementById('inquirySuccessMsg');
+    if (success) success.style.display = 'none';
+    clearAuthStatus('inquiryStatus');
+
+    openPageModal('inquiryModal');
+    if (messageField) setTimeout(() => { try { messageField.focus(); } catch (e) { /* ignore */ } }, 250);
+};
+
+const inquiryForm = document.getElementById('inquiryForm');
+if (inquiryForm) {
+    inquiryForm.addEventListener('submit', async function (e) {
+        e.preventDefault();
+        const btn = document.getElementById('inquirySubmitBtn');
+        const originalText = btn ? btn.innerHTML : '';
+        const serviceId = document.getElementById('inquiryServiceId').value || null;
+        const text = (document.getElementById('inquiryMessage').value || '').trim();
+        const success = document.getElementById('inquirySuccessMsg');
+
+        if (success) success.style.display = 'none';
+        if (text.length < 10) {
+            setAuthStatus('inquiryStatus', 'error', 'Please describe what you need in at least 10 characters.');
+            return;
+        }
+
+        if (btn) { btn.disabled = true; btn.innerHTML = 'Sending…'; }
+        try {
+            const user = await getClientSessionUser();
+            if (!user) {
+                setAuthStatus('inquiryStatus', 'error', 'Your session expired. Please sign in again to send this inquiry.');
+                openPageModal('loginPage');
+                return;
+            }
+
+            const { data, error } = await window.supabaseClient
+                .from('inquiries')
+                .insert([{ user_id: user.id, service_id: serviceId, message: text }])
+                .select('id');
+
+            if (error) throw error;
+            // PostgREST answers 200 OK with zero rows when RLS swallows a write.
+            if (!data || !data.length) {
+                throw new Error('Nothing was saved — the "inquiries" row level security policies are blocking this account. Run ' + INQUIRIES_MIGRATION_FILE + ' in the Supabase SQL Editor.');
+            }
+
+            clearAuthStatus('inquiryStatus');
+            document.getElementById('inquiryMessage').value = '';
+            if (success) success.style.display = 'block';
+            await loadClientInquiries();
+        } catch (err) {
+            const raw = (err && err.message) || 'Could not send your inquiry.';
+            const friendly = (/does not exist|relation/i.test(raw) && !/row level security/i.test(raw))
+                ? 'The "inquiries" table does not exist yet. Run ' + INQUIRIES_MIGRATION_FILE + ' in the Supabase SQL Editor.'
+                : raw;
+            setAuthStatus('inquiryStatus', 'error', escapeClientHtml(friendly));
+        } finally {
+            if (btn) { btn.disabled = false; btn.innerHTML = originalText; }
+        }
+    });
+}
+
+console.log('✅ Client dashboard (services & inquiries) loaded.');
+
+
+

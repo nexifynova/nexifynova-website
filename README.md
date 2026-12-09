@@ -57,6 +57,30 @@ load but every save fails with a message naming that file — PostgREST answers
 `200 OK` with zero rows when RLS (or a missing table) swallows a write, so the
 panel reports the real cause instead of a false "Saved!".
 
+### One-time database fix — client inquiries ("Orders From Outsider")
+Run `supabase/migrations/20261211_inquiries_client_orders.sql` in the Supabase
+SQL editor. It creates `public.inquiries` — the row a client writes when they use
+**Connect to Company / Place Order** on their profile page — with:
+
+* `user_id` → `auth.users`, `service_id` → `public.services`, a required
+  `message`, and `status` limited to `pending`, `in_discussion`, `deal_done`,
+  `cancelled` (default `pending`),
+* three policies: a client may insert their own row, read their own rows, and an
+  admin (`public.is_admin(auth.uid())`) may read and update every row.
+
+The project already had `public.inquiries` from the old contact form
+(`id, name, email, phone, message, created_at`), so the file **upgrades it in
+place** instead of skipping it: `user_id`, `service_id` and `status` are added,
+old rows keep their data and start as `pending`, and the admin table falls back
+to the stored `name` / `email` for those rows ("No account linked" when both are
+empty).
+
+
+Until it is applied, the storefront still lists the active services, but sending
+an inquiry fails with a message naming that file, and the admin
+**Orders From Outsider** tab shows the same hint instead of an empty table.
+
+
 ### Routes
 * `/` – marketing site (`index.html`)
 * `/admin` – rewritten to `index.html` (the admin panel lives in the SPA)

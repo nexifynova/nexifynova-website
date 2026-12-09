@@ -76,6 +76,7 @@ window.openAdminPanel = async function () {
     loadPaymentMethods();
     loadAdminOffers();
     loadAdminServices();
+    loadAdminInquiries();
     buildNavControlList();
 };
 
@@ -120,7 +121,8 @@ window.switchTab = function (tab) {
     const allTabIds = [
         'blogTab', 'projectsTab', 'jobsTab', 'employeesTab', 
         'messagesTab', 'clientsTab', 'applicationsTab', 
-        'settingsTab', 'paymentsTab', 'servicesTab', 'offersTab'
+        'settingsTab', 'paymentsTab', 'servicesTab', 'offersTab',
+        'inquiriesTab'
     ];
     allTabIds.forEach(id => {
         const el = document.getElementById(id);
@@ -132,10 +134,14 @@ window.switchTab = function (tab) {
         employees: 'employeesTab', messages: 'messagesTab',
         clients: 'clientsTab', applications: 'applicationsTab',
         settings: 'settingsTab', payments: 'paymentsTab',
-        services: 'servicesTab', offers: 'offersTab'
+        services: 'servicesTab', offers: 'offersTab',
+        inquiries: 'inquiriesTab'
     };
     const target = document.getElementById(map[tab]);
     if (target) target.style.display = 'block';
+    // Client inquiries change while the dashboard stays open, so re-read them
+    // every time the tab is opened.
+    if (tab === 'inquiries' && typeof loadAdminInquiries === 'function') loadAdminInquiries();
 
     tabs.forEach(btn => {
         if (btn.getAttribute('onclick') && btn.getAttribute('onclick').includes(`'${tab}'`)) {
@@ -1756,3 +1762,160 @@ function renderCrmOfferOptions(offers, includeId) {
 
 
 console.log('✅ admin.js loaded successfully (Full Version with Fixes).');
+
+/* ============================================================
+   CRM — ORDERS FROM OUTSIDER (client inquiries, phase 2)
+   A client sends an inquiry from the dashboard; the admin reads it
+   here and moves it pending -> in_discussion -> deal_done/cancelled.
+   Table: public.inquiries
+   SQL:   supabase/migrations/20261211_inquiries_client_orders.sql
+   ============================================================ */
+
+const INQUIRIES_MIGRATION = 'supabase/migrations/20261211_inquiries_client_orders.sql';
+let crmInquiriesCache = [];
+
+function crmInquiryStatusPill(status) {
+    const labels = {
+        pending: 'Pending',
+        in_discussion: 'In Discussion',
+        deal_done: 'Deal Done',
+        cancelled: 'Cancelled'
+    };
+    const icons = {
+        pending: 'fa-hourglass-half',
+        in_discussion: 'fa-comments',
+        deal_done: 'fa-handshake',
+        cancelled: 'fa-ban'
+    };
+    const key = String(status || 'pending').toLowerCase();
+    const safe = labels[key] ? key : 'pending';
+    return `<span class="admin-status-pill ${safe}"><i class="fas ${icons[safe]}"></i> ${labels[safe]}</span>`;
+}
+
+// PostgREST answers "200 OK" with zero rows when RLS filters a write, so a
+// status change that silently touched nothing must not look like success.
+function crmInquiryWriteError(error, rows) {
+    const message = (error && error.message) || '';
+    if (error) {
+        if (error.code === '42P01' || /does not exist/i.test(message)) {
+            return new Error(`The "inquiries" table does not exist yet. Run ${INQUIRIES_MIGRATION} in the Supabase SQL Editor.`);
+        }
+        return error;
+    }
+    if (!rows || rows.length === 0) {
+        return new Error(`Nothing was saved — the "inquiries" row level security policies are blocking this account. Run ${INQUIRIES_MIGRATION} in the Supabase SQL Editor and make sure this user's profiles.role is "admin".`);
+    }
+    return null;
+}
+
+async function loadAdminInquiries() {
+    const wrap = document.getElementById('adminInquiriesTableWrap');
+    if (!wrap) return;
+    wrap.innerHTML = crmTableMessage('Loading client inquiries…');
+
+    const { data, error } = await window.supabaseClient
+        .from('inquiries')
+        .select('*')
+        .order('created_at', { ascending: false });
+
+    if (error) {
+        wrap.innerHTML = crmTableMessage(
+            `${escapeAdminHtml(error.message || 'Could not load client inquiries.')}<br><small>If the table does not exist yet, run ${escapeAdminHtml(INQUIRIES_MIGRATION)} in the Supabase SQL Editor.</small>`,
+            true
+        );
+        return;
+    }
+
+    crmInquiriesCache = data || [];
+    if (!crmInquiriesCache.length) {
+        wrap.innerHTML = crmTableMessage('No client inquiries yet. Inquiries placed from the client dashboard appear here.');
+        return;
+    }
+
+    // inquiries has no FK to public.profiles, so the client name/email and the
+    // service names are resolved with two extra lookups instead of an embed.
+    const userIds = [...new Set(crmInquiriesCache.map(i => i.user_id).filter(Boolean))];
+    const serviceIds = [...new Set(crmInquiriesCache.map(i => i.service_id).filter(Boolean))];
+
+    const [profilesRes, servicesRes] = await Promise.all([
+        userIds.length
+            ? window.supabaseClient.from('profiles').select('id, name, email').in('id', userIds)
+            : Promise.resolve({ data: [], error: null }),
+        serviceIds.length
+            ? window.supabaseClient.from('services').select('id, name').in('id', serviceIds)
+            : Promise.resolve({ data: [], error: null })
+    ]);
+
+    if (profilesRes.error) console.warn('Inquiry client lookup failed:', profilesRes.error.message);
+    if (servicesRes.error) console.warn('Inquiry service lookup failed:', servicesRes.error.message);
+
+    const profileById = {};
+    (profilesRes.data || []).forEach(p => { profileById[p.id] = p; });
+    const serviceById = {};
+    (servicesRes.data || []).forEach(s => { serviceById[s.id] = s; });
+
+    wrap.innerHTML = `
+        <table class="admin-table">
+            <thead>
+                <tr>
+                    <th>Client</th>
+                    <th>Service</th>
+                    <th>Message</th>
+                    <th>Date</th>
+                    <th>Status</th>
+                    <th style="text-align:right;">Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                ${crmInquiriesCache.map(item => {
+                    const profile = item.user_id ? profileById[item.user_id] : null;
+                    const service = item.service_id ? serviceById[item.service_id] : null;
+                    const status = String(item.status || 'pending').toLowerCase();
+                    const id = escapeAdminHtml(item.id);
+                    // Legacy contact-form rows have no user_id: fall back to the
+                    // name / email columns that table already stores.
+                    const clientName = (profile && profile.name) || item.name || 'Unknown client';
+                    const clientEmail = (profile && profile.email) || item.email
+                        || (item.user_id ? 'User ID ' + escapeAdminHtml(String(item.user_id).slice(0, 8)) + '…' : 'No account linked');
+                    const serviceName = service
+                        ? service.name
+                        : (item.service_id ? 'Deleted service' : 'No service selected');
+                    return `
+                    <tr>
+                        <td>
+                            <span class="cell-title">${escapeAdminHtml(clientName)}</span>
+                            <span class="cell-muted">${escapeAdminHtml(clientEmail)}</span>
+                        </td>
+                        <td class="cell-muted">${escapeAdminHtml(serviceName)}</td>
+                        <td><span class="cell-message">${escapeAdminHtml(item.message || '—')}</span></td>
+                        <td class="cell-muted">${crmDate(item.created_at)}</td>
+                        <td>${crmInquiryStatusPill(status)}</td>
+                        <td>
+                            <div class="cell-actions">
+                                <button type="button" class="btn btn-outline inquiry-action-btn" title="Mark this inquiry as being discussed with the client" onclick="updateInquiryStatus('${id}', 'in_discussion')"><i class="fas fa-comments"></i> Mark as In Discussion</button>
+                                <button type="button" class="btn btn-primary inquiry-action-btn" title="Mark this inquiry as a confirmed deal" onclick="updateInquiryStatus('${id}', 'deal_done')"><i class="fas fa-handshake"></i> Mark as Deal Done</button>
+                                ${status === 'cancelled' ? '' : `<button type="button" class="icon-btn delete-btn" title="Cancel this inquiry" onclick="updateInquiryStatus('${id}', 'cancelled')"><i class="fas fa-ban"></i></button>`}
+                            </div>
+                        </td>
+                    </tr>`;
+                }).join('')}
+            </tbody>
+        </table>`;
+}
+window.loadAdminInquiries = loadAdminInquiries;
+
+window.updateInquiryStatus = async function (id, status) {
+    const allowed = ['pending', 'in_discussion', 'deal_done', 'cancelled'];
+    if (allowed.indexOf(status) === -1) return;
+    if (status === 'cancelled' && !confirm('Mark this inquiry as cancelled?')) return;
+
+    const { data, error } = await window.supabaseClient
+        .from('inquiries')
+        .update({ status: status })
+        .eq('id', id)
+        .select('id');
+
+    const failure = crmInquiryWriteError(error, data);
+    if (failure) { alert('Error: ' + failure.message); return; }
+    await loadAdminInquiries();
+};

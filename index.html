@@ -793,6 +793,8 @@
                 <button onclick="switchTab('payments')">💳 Payment Settings</button>
                 <button onclick="switchTab('services')">🧾 Manage Services</button>
                 <button onclick="switchTab('offers')">🏷️ Manage Offers</button>
+                <button onclick="switchTab('inquiries')">📨 Orders From Outsider</button>
+
             </div>
 
             <!-- BLOG TAB -->
@@ -957,6 +959,19 @@
                 <h3 style="margin-bottom:15px;">All Offers</h3>
                 <div id="adminOffersTableWrap" class="admin-table-wrap"></div>
             </div>
+            <!-- ORDERS FROM OUTSIDER TAB (client inquiries, CRM phase 2) -->
+            <div id="inquiriesTab" style="display:none;">
+                <div class="admin-project-form" style="border-style:solid;">
+                    <h3>📨 Orders From Outsider</h3>
+                    <p style="font-size:0.85rem; color:var(--text-muted); margin-bottom:0;">Inquiries placed by clients from their dashboard ("Connect to Company / Place Order"). Move each one to <strong>In Discussion</strong>, then <strong>Deal Done</strong> once the order is confirmed.</p>
+                </div>
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:15px;">
+                    <h3 style="margin:0;">Client Inquiries</h3>
+                    <button type="button" class="btn btn-outline btn-sm" onclick="loadAdminInquiries()"><i class="fas fa-rotate"></i> Refresh</button>
+                </div>
+                <div id="adminInquiriesTableWrap" class="admin-table-wrap"></div>
+            </div>
+
         </div>
     </div>
 
@@ -1150,6 +1165,13 @@
         </div>
         <div class="modal-page-content" style="max-width: 700px;">
             <div class="content-text">
+                <div class="client-cta">
+                    <div>
+                        <h3><i class="fas fa-handshake"></i> Connect to Company</h3>
+                        <p>Browse our services and place your order in a few clicks. Your inquiry goes straight to the admin team, who will contact you to confirm the details.</p>
+                    </div>
+                    <button type="button" class="btn btn-primary" onclick="openClientServices()"><i class="fas fa-shopping-cart"></i> Connect to Company / Place Order</button>
+                </div>
                 <div class="profile-pic"><i class="fas fa-user-circle"></i></div>
                 <form id="profileForm">
                     <div class="form-group"><label for="profileName">Full Name *</label><input type="text" id="profileName" required placeholder="Muhammad Ali" /></div>
@@ -1161,6 +1183,64 @@
                     <button type="submit" class="btn btn-primary" style="width:100%;justify-content:center;">Update Profile</button>
                 </form>
                 <div id="profileSuccess" style="display:none;margin-top:16px;padding:16px;background:rgba(46,125,50,0.15);border-radius:var(--radius-sm);color:#81c784;"><i class="fas fa-check-circle"></i> Profile updated successfully!</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- CLIENT SERVICES / PLACE ORDER PAGE (CRM phase 2) -->
+    <div id="clientServicesPage" class="page-modal">
+        <button class="modal-close-btn" onclick="closePageModal('clientServicesPage')">&times;</button>
+        <nav class="navbar" style="position:relative;background:var(--bg-secondary);border-bottom:1px solid var(--border-subtle);">
+            <div class="container">
+                <a href="#" class="logo-wrapper" onclick="closePageModal('clientServicesPage'); scrollToTop();"><img src="https://i.ibb.co/6GdkxBh/Chat-GPT-Image-Sep-1-2026-10-26-24-AM.png" alt="Nexify Nova Logo" class="logo-img" /><div><div class="brand-name">NEXIFY <span>NOVA</span></div><div class="brand-tagline">Digital Business Solutions</div></div></a>
+                <ul class="nav-links" style="display:flex; margin-left:auto; border:none; width:auto; padding-top:0;">
+                    <li id="nav-home"><a href="#" onclick="closePageModal('clientServicesPage'); scrollToTop();"><i class="fas fa-home"></i> Home</a></li>
+                    <li id="nav-profile"><a href="#" onclick="closePageModal('clientServicesPage'); openPageModal('profilePage');"><i class="fas fa-id-card"></i> My Profile</a></li>
+                </ul>
+            </div>
+        </nav>
+        <div class="modal-page-hero">
+            <img src="https://images.pexels.com/photos/3184465/pexels-photo-3184465.jpeg?auto=compress&cs=tinysrgb&w=1260&h=750&dpr=2" alt="Our Services" />
+            <div class="page-title-overlay"><h1>Our <span>Services</span></h1><p>Pick what fits your business and place your order</p></div>
+        </div>
+        <div class="modal-page-content" style="max-width: 1000px;">
+            <div class="client-services-head">
+                <div>
+                    <h2>Available <span>Services</span></h2>
+                    <p>Prices are starting points — tell us what you need and the admin team will reply with a quote.</p>
+                </div>
+                <button type="button" class="btn btn-outline btn-sm" onclick="loadClientServices()"><i class="fas fa-rotate"></i> Refresh</button>
+            </div>
+            <div class="client-services-grid" id="clientServicesGrid">
+                <p class="admin-table-empty">Loading services…</p>
+            </div>
+            <h3 class="client-inquiries-heading"><i class="fas fa-inbox"></i> My Inquiries</h3>
+            <div class="client-inquiry-list" id="clientInquiriesList">
+                <p class="admin-table-empty">Loading your inquiries…</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- INQUIRY / ORDER FORM MODAL (CRM phase 2) -->
+    <div id="inquiryModal" class="page-modal" style="z-index: 2600;">
+        <button class="modal-close-btn" onclick="closePageModal('inquiryModal')">&times;</button>
+        <div class="modal-page-content" style="max-width: 620px; padding-top: 90px;">
+            <div class="admin-project-form" style="background: var(--bg-card);">
+                <h3><i class="fas fa-paper-plane" style="color: var(--accent-gold);"></i> Inquire / Order Now</h3>
+                <p style="font-size:0.85rem; color:var(--text-muted); margin-bottom:18px;">Tell us about your business and what you need. The admin team receives your message and contacts you to confirm the scope, price and timeline.</p>
+                <form id="inquiryForm">
+                    <input type="hidden" id="inquiryServiceId" value="" />
+                    <div class="form-group"><label for="inquiryServiceName">Selected Service</label><input type="text" id="inquiryServiceName" class="inquiry-readonly" readonly /></div>
+                    <div class="admin-form-grid">
+                        <div class="form-group"><label for="inquiryServicePrice">Base Price</label><input type="text" id="inquiryServicePrice" class="inquiry-readonly" readonly /></div>
+                        <div class="form-group"><label for="inquiryServiceOffer">Attached Offer</label><input type="text" id="inquiryServiceOffer" class="inquiry-readonly" readonly /></div>
+                    </div>
+                    <div class="form-group"><label for="inquiryMessage">Your Message *</label><textarea id="inquiryMessage" rows="6" required placeholder="e.g. We run a retail store in London with 2 branches. We need stock, sales and cash flow in one dashboard."></textarea></div>
+                    <button type="submit" id="inquirySubmitBtn" class="btn btn-primary" style="width:100%;justify-content:center;"><i class="fas fa-paper-plane"></i> Send Inquiry</button>
+                    <button type="button" class="btn btn-outline" onclick="closePageModal('inquiryModal')" style="width:100%; justify-content:center; margin-top:10px;"><i class="fas fa-times"></i> Cancel</button>
+                    <div class="success-msg" id="inquirySuccessMsg" style="margin:18px 0 0;"><i class="fas fa-check-circle"></i> Your inquiry has been sent to the Admin. They will contact you shortly.</div>
+                    <div class="auth-status" id="inquiryStatus" role="status" aria-live="polite"></div>
+                </form>
             </div>
         </div>
     </div>
