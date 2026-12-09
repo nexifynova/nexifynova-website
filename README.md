@@ -305,3 +305,32 @@ If it still appears, check in this order:
 The API never trusts `user_metadata.role` (a browser can edit it); it reads
 `public.profiles.role` and falls back to the server-set `app_metadata.role`.
 
+## Troubleshooting: "Guest" navbar, dead sign-in, admin panel CORS error
+
+Those three symptoms always mean the browser received no answer from
+`https://<project-ref>.supabase.co`, so **no session, no profile and no role**
+could be read. They are not caused by the navbar or settings code.
+
+| What the console shows | What it means | What to do |
+| --- | --- | --- |
+| `Cross-Origin Request Blocked` on `/rest/v1/profiles` | The response had no CORS header: a paused/over-quota project, a blocked domain, or a bad `apikey` | Supabase dashboard: resume the project if it shows *Paused*; check billing/quota |
+| `401 Invalid API key` | The publishable key in `js/supabase-config.js` no longer matches the project | Settings -> API Keys: copy the current publishable key into `js/supabase-config.js` |
+| `The Supabase library (cdn.jsdelivr.net) did not load` | The SDK script itself was blocked | Disable the ad-blocker/proxy for the site, reload |
+| `Failed to fetch` on `/auth/v1/token` | Same transport failure on the auth endpoint | Same as the first row |
+
+REST CORS needs **no** allow-list entry: Supabase always answers the REST API
+with `Access-Control-Allow-Origin: *`. The site origin only matters for
+**Authentication -> URL Configuration** (Site URL and Redirect URLs), which
+controls where confirmation and OAuth links may return to.
+
+Quick check from a terminal (a paused project answers 5xx/timeout, a rotated
+key answers 401, a healthy project answers 200 with `access-control-allow-origin`):
+
+```bash
+curl -i -H "apikey: <publishable-key>" \
+  "https://<project-ref>.supabase.co/rest/v1/profiles?select=role&limit=1"
+```
+
+The front end now distinguishes these cases instead of hiding them: a transport
+failure is shown as a network/CORS problem (`window.isNetworkError()`), never as
+"Invalid email or password" or "this account does not have admin access".

@@ -479,9 +479,27 @@ if(logForm) {
         const email = document.getElementById('loginEmail').value.trim();
         const password = document.getElementById('loginPassword').value;
 
+        // A missing client (blocked CDN) used to throw inside the try below and be
+        // reported as "Invalid email or password" - a dead end the visitor cannot
+        // act on. Say what actually broke instead.
+        if (!window.supabaseClient) {
+            setAuthStatus('loginStatus', 'error',
+                '<i class="fas fa-plug"></i> Sign-in is unavailable on this page load: the database client did not start. '
+                + escapeAuthText(window.supabaseConfigError || 'The Supabase library did not load.')
+                + ' Reload the page to try again.');
+            return;
+        }
+
         try {
             const { data, error } = await window.supabaseClient.auth.signInWithPassword({ email, password });
             if (error) {
+                // A CORS / offline failure is returned as an error too, and it is NOT
+                // a wrong password, so it must not use the credentials box below.
+                if (window.isNetworkError && window.isNetworkError(error)) {
+                    setAuthStatus('loginStatus', 'error',
+                        '<i class="fas fa-plug"></i> ' + escapeAuthText(window.describeSupabaseFailure(error)));
+                    return;
+                }
                 // "Email not confirmed" is not a wrong password: the account exists
                 // but Supabase refuses to mint a session until the link is clicked.
                 // Offer the resend action instead of a dead end.
@@ -500,6 +518,14 @@ if(logForm) {
             closePageModal('loginPage');
             alert('Welcome back!');
         } catch (err) {
+            // signInWithPassword() rejects instead of returning `error` when the
+            // request never completes - "TypeError: Failed to fetch" on a CORS block
+            // or a paused project arrives here, not in the `if (error)` branch.
+            if (window.isNetworkError && window.isNetworkError(err)) {
+                setAuthStatus('loginStatus', 'error',
+                    '<i class="fas fa-plug"></i> ' + escapeAuthText(window.describeSupabaseFailure(err)));
+                return;
+            }
             document.getElementById('loginError').style.display = 'block';
             setTimeout(() => { document.getElementById('loginError').style.display = 'none'; }, 3000);
         }
@@ -804,7 +830,12 @@ document.addEventListener('click', async function (event) {
     }
 });
 
-window.supabaseClient.auth.onAuthStateChange((event, session) => {
+if (!window.supabaseClient) {
+    // No client means no session can ever be read: release the auth gate so the
+    // navbar is not left behind html.auth-loading, and say why in the console.
+    if (typeof updateNavbarUser === 'function') updateNavbarUser();
+    console.error('Auth listener skipped:', window.supabaseConfigError || 'supabaseClient is missing');
+} else window.supabaseClient.auth.onAuthStateChange((event, session) => {
     if (session) {
         setTimeout(async () => {
             let oauthPending = false;

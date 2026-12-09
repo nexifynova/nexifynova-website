@@ -24,10 +24,32 @@ window.openAdminLogin = function () {
     if (emailInput) setTimeout(() => { try { emailInput.focus(); } catch (e) {} }, 200);
 };
 
+// Reported once per page load: a transport failure must not be retried into an
+// alert storm, and must never be confused with "this account is not an admin".
+let adminDbUnreachableNotified = false;
+
+function notifyAdminDbUnreachable(detail) {
+    if (adminDbUnreachableNotified) return;
+    adminDbUnreachableNotified = true;
+    const message = (typeof window.describeSupabaseFailure === 'function')
+        ? window.describeSupabaseFailure(null)
+        : 'The admin panel could not reach the database.';
+    console.error('Admin database unreachable:', detail || message);
+    alert('❌ The admin panel could not reach the database.\n\n'
+        + message
+        + '\n\nThis is not a wrong password and not a missing permission. Look for '
+        + '"Cross-Origin Request Blocked" in the browser console, and check the '
+        + 'Supabase dashboard: a paused project answers without CORS headers.');
+}
+
 // True only when the signed-in Supabase user has role = 'admin' in profiles.
 // The token is refreshed first: an expired access token makes the profiles read
 // fail (401/403), which used to look exactly like "this account is not admin".
 async function verifyAdminSession() {
+    if (!window.supabaseClient) {
+        notifyAdminDbUnreachable(window.supabaseConfigError || 'The Supabase client is missing.');
+        return false;
+    }
     try {
         const auth = await getUsableSession(false);
         if (auth.needsLogin || !auth.session) return false;
@@ -35,10 +57,22 @@ async function verifyAdminSession() {
 
         const { data, error } = await window.supabaseClient
             .from('profiles').select('role').eq('id', session.user.id).maybeSingle();
-        if (error) { console.error('Admin role check failed:', error.message); return false; }
+        if (error) {
+            console.error('Admin role check failed:', error.message);
+            // The same `false` is returned for "not an admin", so a CORS block or a
+            // paused project used to bounce the operator back to the sign-in page
+            // with no explanation at all.
+            if (window.isNetworkError && window.isNetworkError(error)) {
+                notifyAdminDbUnreachable(error.message);
+            }
+            return false;
+        }
         return !!(data && String(data.role || '').toLowerCase() === 'admin');
     } catch (err) {
         console.error('Admin session check failed:', err);
+        if (window.isNetworkError && window.isNetworkError(err)) {
+            notifyAdminDbUnreachable(err && err.message);
+        }
         return false;
     }
 }
@@ -105,7 +139,12 @@ window.logoutAdmin = function () {
     }
 };
 
-window.supabaseClient.auth.onAuthStateChange((event, session) => {
+if (!window.supabaseClient) {
+    // Without a client the rest of this file would have thrown right here, taking
+    // every admin function down with it - that is how a blocked CDN turned into
+    // "the admin panel does nothing at all".
+    console.error('Admin auth listener skipped:', window.supabaseConfigError || 'supabaseClient is missing');
+} else window.supabaseClient.auth.onAuthStateChange((event, session) => {
     if (!session) return;
     const requested = sessionStorage.getItem('adminRequested') === 'true';
     // Re-open the dashboard when the user asked for admin, or when this page IS the admin route.
