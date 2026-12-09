@@ -1665,7 +1665,7 @@ window.openClientServices = async function () {
         return;
     }
     openPageModal('clientServicesPage');
-    await Promise.all([loadClientServices(), loadClientInquiries()]);
+    await Promise.all([loadClientServices(), loadClientInquiries(), loadClientOrders()]);
 };
 
 window.openInquiryForm = function (serviceId) {
@@ -1749,6 +1749,303 @@ if (inquiryForm) {
 }
 
 console.log('✅ Client dashboard (services & inquiries) loaded.');
+
+/* ============================================================
+   CRM PHASE 3 — CLIENT ORDERS, ORDER TRACKING & PAYMENT SLIPS
+   An inquiry becomes an order when the admin marks it "Deal Done".
+   The admin slip generator stores printable slips in public.slips;
+   the client reads them from "My Orders" -> View Slip.
+   Tables: public.orders / public.slips
+   SQL:    supabase/migrations/20261212_crm_deals_orders_revenue.sql
+   ============================================================ */
+
+const DEALS_MIGRATION_FILE = 'supabase/migrations/20261212_crm_deals_orders_revenue.sql';
+const CLIENT_ORDER_STATUS_LABELS = { in_process: 'In Process', completed: 'Completed', cancelled: 'Cancelled' };
+const CLIENT_ORDER_STATUS_ICONS = { in_process: 'fa-gears', completed: 'fa-circle-check', cancelled: 'fa-ban' };
+const CLIENT_PAYMENT_STATUS_LABELS = { unpaid: 'Unpaid', partial: 'Partially Paid', paid: 'Paid' };
+const CLIENT_PAYMENT_STATUS_ICONS = { unpaid: 'fa-clock', partial: 'fa-hourglass-half', paid: 'fa-check' };
+
+let clientOrdersCache = [];
+let clientSlipsByOrder = {};
+
+function clientNumber(value) {
+    const num = Number(value);
+    return isFinite(num) ? num : 0;
+}
+
+function clientOrderStatusPill(status) {
+    const key = String(status || 'in_process').toLowerCase();
+    const safe = CLIENT_ORDER_STATUS_LABELS[key] ? key : 'in_process';
+    return `<span class="admin-status-pill ${safe}"><i class="fas ${CLIENT_ORDER_STATUS_ICONS[safe]}"></i> ${CLIENT_ORDER_STATUS_LABELS[safe]}</span>`;
+}
+
+function clientPaymentStatusPill(status) {
+    const key = String(status || 'unpaid').toLowerCase();
+    const safe = CLIENT_PAYMENT_STATUS_LABELS[key] ? key : 'unpaid';
+    return `<span class="admin-status-pill ${safe}"><i class="fas ${CLIENT_PAYMENT_STATUS_ICONS[safe]}"></i> ${CLIENT_PAYMENT_STATUS_LABELS[safe]}</span>`;
+}
+
+/* ===== SHARED PRINTABLE SLIP =====
+   Used by the admin slip generator ("Print") and by the client dashboard
+   ("View Slip"), so both sides always render the same document. */
+function slipContext(slipData) {
+    const d = slipData || {};
+    const cur = String(d.currency || 'PKR').toUpperCase();
+    const rateValue = Number(d.exchangeRate);
+    const rate = isFinite(rateValue) && rateValue > 0 ? rateValue : 1;
+    const total = clientNumber(d.totalAmount);
+    const advance = clientNumber(d.advancePaid);
+    const balance = total - advance;
+    const paymentLabel = CLIENT_PAYMENT_STATUS_LABELS[String(d.paymentStatus || '').toLowerCase()]
+        || (total > 0 && balance <= 0 ? 'Paid' : (advance > 0 ? 'Partially Paid' : 'Unpaid'));
+    return { d: d, cur: cur, rate: rate, total: total, advance: advance, balance: balance, paymentLabel: paymentLabel };
+}
+
+function slipMoney(ctx, value) {
+    return ctx.cur + ' ' + clientNumber(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function slipPkr(value) {
+    return 'PKR ' + clientNumber(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function slipRow(label, value) {
+    return value ? `<p><strong>${escapeClientHtml(label)}:</strong> ${escapeClientHtml(value)}</p>` : '';
+}
+
+window.renderSlipHtml = function (slipData) {
+    const ctx = slipContext(slipData);
+    return '<article class="slip-doc">'
+        + renderSlipHead(ctx)
+        + renderSlipMeta(ctx)
+        + renderSlipParties(ctx)
+        + renderSlipTable(ctx)
+        + renderSlipTotals(ctx)
+        + renderSlipFooter(ctx)
+        + '</article>';
+};
+
+function renderSlipHead(ctx) {
+    const d = ctx.d;
+    const contactLine = [d.companyPhone, d.companyEmail].filter(Boolean).join(' · ');
+    return `
+        <div class="slip-head">
+            <div class="slip-brand">
+                <h2>${escapeClientHtml(d.companyName || 'NEXIFY NOVA')}</h2>
+                ${d.companyAddress ? `<p>${escapeClientHtml(d.companyAddress)}</p>` : ''}
+                ${contactLine ? `<p>${escapeClientHtml(contactLine)}</p>` : ''}
+                ${d.companyWebsite ? `<p>${escapeClientHtml(d.companyWebsite)}</p>` : ''}
+            </div>
+            <div class="slip-title">
+                <h3>Payment Slip</h3>
+                <p><strong>Slip #:</strong> ${escapeClientHtml(d.slipNumber || '—')}</p>
+                <p><strong>Date:</strong> ${escapeClientHtml(d.date || clientDate(new Date()))}</p>
+                <p><span class="slip-currency-chip">${escapeClientHtml(ctx.cur)}</span></p>
+            </div>
+        </div>`;
+}
+
+function renderSlipMeta(ctx) {
+    const d = ctx.d;
+    return `
+        <div class="slip-meta">
+            <div><span>Order ID</span><strong>${escapeClientHtml(d.orderId || '—')}</strong></div>
+            <div><span>Party ID</span><strong>${escapeClientHtml(d.partyId || '—')}</strong></div>
+            <div><span>Prepared By</span><strong>${escapeClientHtml(d.employeeName || 'Admin')}</strong></div>
+            <div><span>Payment Status</span><strong>${escapeClientHtml(ctx.paymentLabel)}</strong></div>
+        </div>`;
+}
+
+function renderSlipParties(ctx) {
+    const d = ctx.d;
+    return `
+        <div class="slip-parties">
+            <div class="slip-panel">
+                <h4>Client Details</h4>
+                <p><strong>${escapeClientHtml(d.clientName || '—')}</strong></p>
+                ${slipRow('Company', d.clientCompany)}
+                ${slipRow('Address', d.clientAddress)}
+                ${slipRow('Phone', d.clientPhone)}
+                ${slipRow('Email', d.clientEmail)}
+            </div>
+            <div class="slip-panel">
+                <h4>Bank Details</h4>
+                ${slipRow('Bank', d.bankName)}
+                ${slipRow('Account Title', d.accountTitle)}
+                ${slipRow('Account No', d.accountNumber)}
+                ${slipRow('IBAN', d.bankIban)}
+            </div>
+        </div>`;
+}
+
+function renderSlipTable(ctx) {
+    const d = ctx.d;
+    return `
+        <table class="slip-table">
+            <thead>
+                <tr>
+                    <th>Description</th>
+                    <th class="amount">Amount (${escapeClientHtml(ctx.cur)})</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td>${escapeClientHtml(d.description || 'Digital services as agreed')}</td>
+                    <td class="amount">${slipMoney(ctx, ctx.total)}</td>
+                </tr>
+            </tbody>
+        </table>`;
+}
+
+function renderSlipTotals(ctx) {
+    const pkrFooter = ctx.cur === 'PKR'
+        ? `<div class="grand"><span>Balance in PKR</span><span>${slipPkr(ctx.balance)}</span></div>`
+        : `<div><span>PKR Exchange Rate</span><span>1 ${escapeClientHtml(ctx.cur)} = ${ctx.rate.toLocaleString('en-US')} PKR</span></div>
+           <div class="grand"><span>Total in PKR</span><span>${slipPkr(ctx.total * ctx.rate)}</span></div>`;
+    return `
+        <div class="slip-totals">
+            <div><span>Total Amount</span><span>${slipMoney(ctx, ctx.total)}</span></div>
+            <div><span>Advance Paid</span><span>${slipMoney(ctx, ctx.advance)}</span></div>
+            <div class="balance"><span>Balance Due</span><span>${slipMoney(ctx, ctx.balance)}</span></div>
+            ${pkrFooter}
+        </div>`;
+}
+
+function renderSlipFooter(ctx) {
+    const d = ctx.d;
+    return `
+        <p class="slip-note">This slip is issued by ${escapeClientHtml(d.companyName || 'NEXIFY NOVA')} for the order and amount shown above. Please quote the Order ID with every transfer — any bank charges are payable by the client.</p>
+        <div class="slip-sign">
+            <div><span></span>Authorised Signature</div>
+            <div><span></span>Client Signature</div>
+        </div>`;
+}
+
+// Opens the shared printable slip modal (admin + client).
+window.openSlipModal = function (slipData) {
+    const body = document.getElementById('slipViewBody');
+    if (!body) return;
+    body.innerHTML = window.renderSlipHtml(slipData);
+    openPageModal('slipViewModal');
+};
+
+// Printing has to happen from the modal: it is the top level fixed layer the
+// @media print rules in css/pages.css target.
+window.printSlipDocument = function (slipData) {
+    window.openSlipModal(slipData);
+    setTimeout(function () {
+        try { window.print(); } catch (err) { console.error('Print failed:', err); }
+    }, 250);
+};
+
+/* ---------- MY ORDERS (client dashboard) ---------- */
+
+window.switchClientView = function (view) {
+    const isOrders = view === 'orders';
+    const inquiriesSection = document.getElementById('clientInquiriesSection');
+    const ordersSection = document.getElementById('clientOrdersSection');
+    const inquiriesTab = document.getElementById('clientTabInquiries');
+    const ordersTab = document.getElementById('clientTabOrders');
+    if (inquiriesSection) inquiriesSection.style.display = isOrders ? 'none' : 'block';
+    if (ordersSection) ordersSection.style.display = isOrders ? 'block' : 'none';
+    if (inquiriesTab) inquiriesTab.classList.toggle('active', !isOrders);
+    if (ordersTab) ordersTab.classList.toggle('active', isOrders);
+    if (isOrders) loadClientOrders();
+};
+
+async function loadClientOrders() {
+    const list = document.getElementById('clientOrdersList');
+    if (!list) return;
+
+    const user = await getClientSessionUser();
+    if (!user) {
+        list.innerHTML = '<p class="admin-table-empty">Sign in to see your orders.</p>';
+        return;
+    }
+
+    list.innerHTML = '<p class="admin-table-empty">Loading your orders…</p>';
+    const { data, error } = await window.supabaseClient
+        .from('orders')
+        .select('id, order_id_string, service_id, status, payment_status, total_amount, advance_paid, expected_delivery_date, created_at')
+        .eq('user_id', user.id)
+        .order('created_at', { ascending: false });
+
+    if (error) {
+        list.innerHTML = `<p class="admin-table-empty admin-table-error">${escapeClientHtml(error.message || 'Could not load your orders.')}<br><small>If the order columns are missing, run ${escapeClientHtml(DEALS_MIGRATION_FILE)} in the Supabase SQL Editor.</small></p>`;
+        return;
+    }
+
+    clientOrdersCache = data || [];
+    if (!clientOrdersCache.length) {
+        list.innerHTML = '<p class="admin-table-empty">No confirmed orders yet. When the admin confirms one of your inquiries it shows up here with its delivery date and payment slip.</p>';
+        return;
+    }
+
+    const serviceIds = [...new Set(clientOrdersCache.map(o => o.service_id).filter(Boolean))];
+    const orderIds = clientOrdersCache.map(o => o.id);
+
+    const [servicesRes, slipsRes] = await Promise.all([
+        serviceIds.length
+            ? window.supabaseClient.from('services').select('id, name').in('id', serviceIds)
+            : Promise.resolve({ data: [], error: null }),
+        window.supabaseClient
+            .from('slips')
+            .select('id, order_id, slip_data, created_at')
+            .in('order_id', orderIds)
+            .order('created_at', { ascending: false })
+    ]);
+
+    if (servicesRes.error) console.warn('Order service lookup failed:', servicesRes.error.message);
+    // A client without a slip yet simply gets zero rows back — never let that
+    // hide the order list itself.
+    if (slipsRes.error) console.warn('Order slip lookup failed:', slipsRes.error.message);
+
+    const serviceById = {};
+    (clientServicesCache || []).forEach(s => { serviceById[s.id] = s; });
+    (servicesRes.data || []).forEach(s => { serviceById[s.id] = s; });
+
+    clientSlipsByOrder = {};
+    (slipsRes.data || []).forEach(slip => {
+        if (slip.order_id && !clientSlipsByOrder[slip.order_id]) clientSlipsByOrder[slip.order_id] = slip;
+    });
+
+    list.innerHTML = clientOrdersCache.map(order => {
+        const service = order.service_id ? serviceById[order.service_id] : null;
+        const serviceName = service ? service.name : (order.service_id ? 'Service' : 'No service linked');
+        const total = clientNumber(order.total_amount);
+        const advance = clientNumber(order.advance_paid);
+        const balance = total - advance;
+        const slip = clientSlipsByOrder[order.id];
+        const slipButton = slip
+            ? `<button type="button" class="btn btn-primary" onclick="viewClientSlip('${escapeClientHtml(order.id)}')"><i class="fas fa-file-invoice"></i> View Slip</button>`
+            : '<button type="button" class="btn btn-outline" disabled><i class="fas fa-file-invoice"></i> Slip not issued</button>';
+        return `
+            <div class="client-order-card">
+                <div class="order-top">
+                    <span class="order-id">${escapeClientHtml(order.order_id_string || 'Order')}<small>${escapeClientHtml(serviceName)}</small></span>
+                    <span class="order-pills">${clientOrderStatusPill(order.status)}${clientPaymentStatusPill(order.payment_status)}</span>
+                </div>
+                <div class="order-grid">
+                    <div class="order-field"><span>Total</span><strong>${clientMoney(total)}</strong></div>
+                    <div class="order-field"><span>Advance Paid</span><strong>${clientMoney(advance)}</strong></div>
+                    <div class="order-field"><span>Balance</span><strong>${clientMoney(balance)}</strong></div>
+                    <div class="order-field"><span>Expected Delivery</span><strong>${clientDate(order.expected_delivery_date)}</strong></div>
+                </div>
+                <div class="order-actions">${slipButton}</div>
+            </div>`;
+    }).join('');
+}
+window.loadClientOrders = loadClientOrders;
+
+window.viewClientSlip = function (orderId) {
+    const slip = clientSlipsByOrder[orderId];
+    if (!slip || !slip.slip_data) {
+        alert('No slip has been issued for this order yet.');
+        return;
+    }
+    window.openSlipModal(slip.slip_data);
+};
+
 
 
 

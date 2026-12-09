@@ -77,6 +77,8 @@ window.openAdminPanel = async function () {
     loadAdminOffers();
     loadAdminServices();
     loadAdminInquiries();
+    loadAdminOrders();
+    loadAdminRevenue();
     buildNavControlList();
 };
 
@@ -115,14 +117,16 @@ window.supabaseClient.auth.onAuthStateChange((event, session) => {
 });
 
 window.switchTab = function (tab) {
-    const tabs = document.querySelectorAll('#adminPage .admin-tabs button');
+    // Direct children only: the Confirmed Orders tab has its own nested
+    // .admin-tabs sub-bar, which must keep its own active state.
+    const tabs = document.querySelectorAll('#adminPage .modal-page-content > .admin-tabs > button');
     tabs.forEach(t => t.classList.remove('active'));
 
     const allTabIds = [
         'blogTab', 'projectsTab', 'jobsTab', 'employeesTab', 
         'messagesTab', 'clientsTab', 'applicationsTab', 
         'settingsTab', 'paymentsTab', 'servicesTab', 'offersTab',
-        'inquiriesTab'
+        'inquiriesTab', 'ordersTab', 'revenueTab', 'slipTab'
     ];
     allTabIds.forEach(id => {
         const el = document.getElementById(id);
@@ -135,13 +139,16 @@ window.switchTab = function (tab) {
         clients: 'clientsTab', applications: 'applicationsTab',
         settings: 'settingsTab', payments: 'paymentsTab',
         services: 'servicesTab', offers: 'offersTab',
-        inquiries: 'inquiriesTab'
+        inquiries: 'inquiriesTab',
+        orders: 'ordersTab', revenue: 'revenueTab', slip: 'slipTab'
     };
     const target = document.getElementById(map[tab]);
     if (target) target.style.display = 'block';
     // Client inquiries change while the dashboard stays open, so re-read them
     // every time the tab is opened.
     if (tab === 'inquiries' && typeof loadAdminInquiries === 'function') loadAdminInquiries();
+    if (tab === 'orders' && typeof loadAdminOrders === 'function') loadAdminOrders();
+    if (tab === 'revenue' && typeof loadAdminRevenue === 'function') loadAdminRevenue();
 
     tabs.forEach(btn => {
         if (btn.getAttribute('onclick') && btn.getAttribute('onclick').includes(`'${tab}'`)) {
@@ -1773,6 +1780,10 @@ console.log('✅ admin.js loaded successfully (Full Version with Fixes).');
 
 const INQUIRIES_MIGRATION = 'supabase/migrations/20261211_inquiries_client_orders.sql';
 let crmInquiriesCache = [];
+// Name lookups kept from the last inquiries render, so the Deal Done form can
+// pre-fill the client + service without another round trip.
+let crmInquiryProfiles = {};
+let crmInquiryServices = {};
 
 function crmInquiryStatusPill(status) {
     const labels = {
@@ -1842,7 +1853,7 @@ async function loadAdminInquiries() {
             ? window.supabaseClient.from('profiles').select('id, name, email').in('id', userIds)
             : Promise.resolve({ data: [], error: null }),
         serviceIds.length
-            ? window.supabaseClient.from('services').select('id, name').in('id', serviceIds)
+            ? window.supabaseClient.from('services').select('id, name, base_price').in('id', serviceIds)
             : Promise.resolve({ data: [], error: null })
     ]);
 
@@ -1853,6 +1864,8 @@ async function loadAdminInquiries() {
     (profilesRes.data || []).forEach(p => { profileById[p.id] = p; });
     const serviceById = {};
     (servicesRes.data || []).forEach(s => { serviceById[s.id] = s; });
+    crmInquiryProfiles = profileById;
+    crmInquiryServices = serviceById;
 
     wrap.innerHTML = `
         <table class="admin-table">
@@ -1893,7 +1906,7 @@ async function loadAdminInquiries() {
                         <td>
                             <div class="cell-actions">
                                 <button type="button" class="btn btn-outline inquiry-action-btn" title="Mark this inquiry as being discussed with the client" onclick="updateInquiryStatus('${id}', 'in_discussion')"><i class="fas fa-comments"></i> Mark as In Discussion</button>
-                                <button type="button" class="btn btn-primary inquiry-action-btn" title="Mark this inquiry as a confirmed deal" onclick="updateInquiryStatus('${id}', 'deal_done')"><i class="fas fa-handshake"></i> Mark as Deal Done</button>
+                                <button type="button" class="btn btn-primary inquiry-action-btn" title="Open the Deal Done form and create the order" onclick="openDealDoneModal('${id}')"><i class="fas fa-handshake"></i> Mark as Deal Done</button>
                                 ${status === 'cancelled' ? '' : `<button type="button" class="icon-btn delete-btn" title="Cancel this inquiry" onclick="updateInquiryStatus('${id}', 'cancelled')"><i class="fas fa-ban"></i></button>`}
                             </div>
                         </td>
@@ -1919,3 +1932,848 @@ window.updateInquiryStatus = async function (id, status) {
     if (failure) { alert('Error: ' + failure.message); return; }
     await loadAdminInquiries();
 };
+
+/* ============================================================
+   CRM — PHASE 3: DEAL DONE, CONFIRMED ORDERS, REVENUE, SLIPS
+   An inquiry becomes an order row when the admin completes the Deal Done
+   form. Orders live in public.orders, printable slips in public.slips.
+   SQL: supabase/migrations/20261212_crm_deals_orders_revenue.sql
+   ============================================================ */
+
+const DEALS_MIGRATION = 'supabase/migrations/20261212_crm_deals_orders_revenue.sql';
+const ORDER_STATUS_LABELS = { in_process: 'In Process', completed: 'Completed', cancelled: 'Cancelled' };
+const ORDER_STATUS_ICONS = { in_process: 'fa-gears', completed: 'fa-circle-check', cancelled: 'fa-ban' };
+const ORDER_PAYMENT_LABELS = { unpaid: 'Unpaid', partial: 'Partially Paid', paid: 'Paid' };
+const ORDER_PAYMENT_ICONS = { unpaid: 'fa-clock', partial: 'fa-hourglass-half', paid: 'fa-check' };
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+let crmOrdersCache = [];
+let crmOrderProfiles = {};
+let crmOrderServices = {};
+let crmOrdersView = 'in_process';
+let crmLastSlip = null;
+let crmLastSlipRow = null;
+
+function crmOrderStatusPill(status) {
+    const key = String(status || 'in_process').toLowerCase();
+    const safe = ORDER_STATUS_LABELS[key] ? key : 'in_process';
+    return `<span class="admin-status-pill ${safe}"><i class="fas ${ORDER_STATUS_ICONS[safe]}"></i> ${ORDER_STATUS_LABELS[safe]}</span>`;
+}
+
+function crmPaymentPill(status) {
+    const key = String(status || 'unpaid').toLowerCase();
+    const safe = ORDER_PAYMENT_LABELS[key] ? key : 'unpaid';
+    return `<span class="admin-status-pill ${safe}"><i class="fas ${ORDER_PAYMENT_ICONS[safe]}"></i> ${ORDER_PAYMENT_LABELS[safe]}</span>`;
+}
+
+// PostgREST answers "200 OK" with zero rows when RLS filters a write, so a
+// silent no-op must never be reported as success.
+function crmOrderWriteError(error, rows) {
+    const message = (error && error.message) || '';
+    if (error) {
+        if (error.code === '42P01' || /does not exist/i.test(message)) {
+            return new Error(`The "orders" table is missing its phase 3 columns. Run ${DEALS_MIGRATION} in the Supabase SQL Editor.`);
+        }
+        if (error.code === '42703' || /column .* does not exist/i.test(message)) {
+            return new Error(`This project's orders table is out of date. Run ${DEALS_MIGRATION} in the Supabase SQL Editor.`);
+        }
+        return error;
+    }
+    if (!rows || rows.length === 0) {
+        return new Error(`Nothing was saved — the "orders" row level security policies are blocking this account. Run ${DEALS_MIGRATION} in the Supabase SQL Editor and make sure this user's profiles.role is "admin".`);
+    }
+    return null;
+}
+
+function crmPaymentStatusFor(total, advance) {
+    if (total > 0 && advance >= total) return 'paid';
+    if (advance > 0) return 'partial';
+    return 'unpaid';
+}
+
+function crmMoneyValue(value) {
+    return Number(value || 0);
+}
+
+async function fetchCrmOrders() {
+    const { data, error } = await window.supabaseClient
+        .from('orders')
+        .select('*')
+        .order('created_at', { ascending: false });
+    if (error) return { data: [], error: error };
+    crmOrdersCache = data || [];
+    return { data: crmOrdersCache, error: null };
+}
+
+// orders has no FK to public.profiles, so client + service names come from two
+// batched lookups (same approach as the inquiries table).
+async function resolveOrderNames() {
+    const userIds = [...new Set(crmOrdersCache.map(o => o.user_id).filter(Boolean))];
+    const serviceIds = [...new Set(crmOrdersCache.map(o => o.service_id).filter(Boolean))];
+
+    const [profilesRes, servicesRes] = await Promise.all([
+        userIds.length
+            ? window.supabaseClient.from('profiles').select('id, name, email').in('id', userIds)
+            : Promise.resolve({ data: [], error: null }),
+        serviceIds.length
+            ? window.supabaseClient.from('services').select('id, name, base_price').in('id', serviceIds)
+            : Promise.resolve({ data: [], error: null })
+    ]);
+
+    if (profilesRes.error) console.warn('Order client lookup failed:', profilesRes.error.message);
+    if (servicesRes.error) console.warn('Order service lookup failed:', servicesRes.error.message);
+
+    crmOrderProfiles = {};
+    (profilesRes.data || []).forEach(p => { crmOrderProfiles[p.id] = p; });
+    crmOrderServices = {};
+    (servicesRes.data || []).forEach(s => { crmOrderServices[s.id] = s; });
+}
+
+/* ---------- CONFIRMED ORDERS (📦 tab) ---------- */
+
+async function loadAdminOrders() {
+    const wrap = document.getElementById('adminOrdersTableWrap');
+    if (!wrap) return;
+    wrap.innerHTML = crmTableMessage('Loading confirmed orders…');
+
+    const { error } = await fetchCrmOrders();
+    if (error) {
+        wrap.innerHTML = crmTableMessage(
+            `${escapeAdminHtml(error.message || 'Could not load orders.')}<br><small>If the phase 3 columns are missing, run ${escapeAdminHtml(DEALS_MIGRATION)} in the Supabase SQL Editor.</small>`,
+            true
+        );
+        return;
+    }
+
+    await resolveOrderNames();
+    renderAdminOrdersTable();
+}
+window.loadAdminOrders = loadAdminOrders;
+
+window.switchOrderView = function (view) {
+    crmOrdersView = view === 'completed' ? 'completed' : 'in_process';
+    const inProcessBtn = document.getElementById('btnOrdersInProcess');
+    const completedBtn = document.getElementById('btnOrdersCompleted');
+    if (inProcessBtn) inProcessBtn.classList.toggle('active', crmOrdersView === 'in_process');
+    if (completedBtn) completedBtn.classList.toggle('active', crmOrdersView === 'completed');
+    renderAdminOrdersTable();
+};
+
+function renderAdminOrdersTable() {
+    const wrap = document.getElementById('adminOrdersTableWrap');
+    if (!wrap) return;
+
+    const heading = document.getElementById('ordersViewHeading');
+    if (heading) heading.textContent = crmOrdersView === 'completed' ? 'Completed Orders' : 'In Process Orders';
+
+    const all = crmOrdersCache || [];
+    const inProcess = all.filter(o => String(o.status).toLowerCase() === 'in_process');
+    const completed = all.filter(o => String(o.status).toLowerCase() === 'completed');
+
+    // Workload counts on the sub-tabs.
+    const inProcessBtn = document.getElementById('btnOrdersInProcess');
+    const completedBtn = document.getElementById('btnOrdersCompleted');
+    if (inProcessBtn) inProcessBtn.textContent = `🛠️ In Process (${inProcess.length})`;
+    if (completedBtn) completedBtn.textContent = `✅ Completed (${completed.length})`;
+
+    const rows = crmOrdersView === 'completed' ? completed : inProcess;
+    if (!rows.length) {
+        wrap.innerHTML = crmTableMessage(crmOrdersView === 'completed'
+            ? 'No completed orders yet. Finish an in-process order and it moves here.'
+            : 'No orders in process. Mark an inquiry as Deal Done to create the first one.');
+        return;
+    }
+
+    wrap.innerHTML = `
+        <table class="admin-table">
+            <thead>
+                <tr>
+                    <th>Order ID</th>
+                    <th>Client</th>
+                    <th>Service</th>
+                    <th>Total Amount</th>
+                    <th>Expected Date</th>
+                    <th>Status</th>
+                    <th style="text-align:right;">Actions</th>
+                </tr>
+            </thead>
+            <tbody>${rows.map(renderAdminOrderRow).join('')}</tbody>
+        </table>`;
+}
+
+function renderAdminOrderRow(order) {
+    const profile = order.user_id ? crmOrderProfiles[order.user_id] : null;
+    const service = order.service_id ? crmOrderServices[order.service_id] : null;
+    const clientName = (profile && profile.name) || order.party_name || 'Client';
+    const clientEmail = (profile && profile.email)
+        || (order.user_id ? 'User ' + String(order.user_id).slice(0, 8) + '…' : 'No account linked');
+    const serviceName = service ? service.name : (order.service_id ? 'Deleted service' : 'No service');
+    const total = crmMoneyValue(order.total_amount);
+    const advance = crmMoneyValue(order.advance_paid);
+    const id = escapeAdminHtml(order.id);
+    const actions = crmOrdersView === 'completed'
+        ? `<button type="button" class="btn btn-outline inquiry-action-btn" title="Open the slip generator for this order" onclick="openSlipForOrder('${id}')"><i class="fas fa-file-invoice"></i> Slip</button>`
+        : `<button type="button" class="btn btn-primary inquiry-action-btn" title="Mark this order as delivered" onclick="completeAdminOrder('${id}')"><i class="fas fa-check-double"></i> Mark as Completed</button>
+           <button type="button" class="icon-btn delete-btn" title="Cancel this order" onclick="cancelAdminOrder('${id}')"><i class="fas fa-ban"></i></button>`;
+    return `
+    <tr>
+        <td>
+            <span class="cell-title">${escapeAdminHtml(order.order_id_string || '—')}</span>
+            <span class="cell-muted">${crmDate(order.created_at)}</span>
+        </td>
+        <td>
+            <span class="cell-title">${escapeAdminHtml(order.party_name || clientName)}</span>
+            <span class="cell-muted">${escapeAdminHtml(clientEmail)}</span>
+        </td>
+        <td class="cell-muted">${escapeAdminHtml(serviceName)}</td>
+        <td>
+            <span class="cell-title">${crmMoney(total)}</span>
+            <span class="cell-muted">Advance ${crmMoney(advance)}</span>
+        </td>
+        <td class="cell-muted">${crmDate(order.expected_delivery_date)}</td>
+        <td>${crmOrderStatusPill(order.status)} ${crmPaymentPill(order.payment_status)}</td>
+        <td><div class="cell-actions">${actions}</div></td>
+    </tr>`;
+}
+
+window.completeAdminOrder = async function (id) {
+    if (!confirm('Mark this order as completed? It moves to the Completed tab and counts as earned revenue.')) return;
+    const { data, error } = await window.supabaseClient
+        .from('orders')
+        .update({ status: 'completed' })
+        .eq('id', id)
+        .select('id');
+    const failure = crmOrderWriteError(error, data);
+    if (failure) { alert('Error: ' + failure.message); return; }
+    await Promise.all([loadAdminOrders(), loadAdminRevenue()]);
+};
+
+window.cancelAdminOrder = async function (id) {
+    if (!confirm('Cancel this order? It stays on record and counts as cancelled revenue.')) return;
+    const { data, error } = await window.supabaseClient
+        .from('orders')
+        .update({ status: 'cancelled' })
+        .eq('id', id)
+        .select('id');
+    const failure = crmOrderWriteError(error, data);
+    if (failure) { alert('Error: ' + failure.message); return; }
+    await Promise.all([loadAdminOrders(), loadAdminRevenue()]);
+};
+
+/* ---------- REVENUE (💰 tab) ---------- */
+
+async function loadAdminRevenue() {
+    const wrap = document.getElementById('revenueTableWrap');
+    if (!wrap) return;
+    wrap.innerHTML = crmTableMessage('Calculating revenue…');
+
+    const { error } = await fetchCrmOrders();
+    if (error) {
+        wrap.innerHTML = crmTableMessage(
+            `${escapeAdminHtml(error.message || 'Could not load revenue.')}<br><small>If the phase 3 columns are missing, run ${escapeAdminHtml(DEALS_MIGRATION)} in the Supabase SQL Editor.</small>`,
+            true
+        );
+        return;
+    }
+
+    const totals = {
+        in_process: { sum: 0, count: 0 },
+        completed: { sum: 0, count: 0 },
+        cancelled: { sum: 0, count: 0 }
+    };
+    let advanceCollected = 0;
+
+    (crmOrdersCache || []).forEach(order => {
+        const key = String(order.status || 'in_process').toLowerCase();
+        const bucket = totals[key] || totals.in_process;
+        bucket.sum += crmMoneyValue(order.total_amount);
+        bucket.count += 1;
+        // A cancelled order returns nothing, so its advance is not "collected".
+        if (key !== 'cancelled') advanceCollected += crmMoneyValue(order.advance_paid);
+    });
+
+    const setText = function (id, text) {
+        const el = document.getElementById(id);
+        if (el) el.textContent = text;
+    };
+    const plural = function (count, label) {
+        return count + ' ' + label + (count === 1 ? '' : 's');
+    };
+
+    setText('revExpected', crmMoney(totals.in_process.sum));
+    setText('revEarned', crmMoney(totals.completed.sum));
+    setText('revLost', crmMoney(totals.cancelled.sum));
+    setText('revExpectedCount', plural(totals.in_process.count, 'in process order'));
+    setText('revEarnedCount', plural(totals.completed.count, 'completed order'));
+    setText('revLostCount', plural(totals.cancelled.count, 'cancelled order'));
+
+    if (!crmOrdersCache.length) {
+        wrap.innerHTML = crmTableMessage('No orders yet. Orders appear here as soon as an inquiry is marked Deal Done.');
+        return;
+    }
+
+    await resolveOrderNames();
+
+    wrap.innerHTML = `
+        <table class="admin-table">
+            <thead>
+                <tr>
+                    <th>Order ID</th>
+                    <th>Client</th>
+                    <th>Service</th>
+                    <th>Status</th>
+                    <th>Total</th>
+                    <th>Advance</th>
+                    <th>Balance</th>
+                    <th>Payment</th>
+                    <th>Date</th>
+                </tr>
+            </thead>
+            <tbody>${crmOrdersCache.map(renderRevenueRow).join('')}</tbody>
+        </table>
+        <p class="revenue-footnote"><i class="fas fa-wallet"></i> Advance collected on live and completed orders: <strong>${crmMoney(advanceCollected)}</strong></p>`;
+}
+window.loadAdminRevenue = loadAdminRevenue;
+
+function renderRevenueRow(order) {
+    const profile = order.user_id ? crmOrderProfiles[order.user_id] : null;
+    const service = order.service_id ? crmOrderServices[order.service_id] : null;
+    const clientName = (profile && profile.name) || order.party_name || 'Client';
+    const serviceName = service ? service.name : (order.service_id ? 'Deleted service' : 'No service');
+    const total = crmMoneyValue(order.total_amount);
+    const advance = crmMoneyValue(order.advance_paid);
+    return `
+    <tr>
+        <td><span class="cell-title">${escapeAdminHtml(order.order_id_string || '—')}</span></td>
+        <td class="cell-muted">${escapeAdminHtml(clientName)}</td>
+        <td class="cell-muted">${escapeAdminHtml(serviceName)}</td>
+        <td>${crmOrderStatusPill(order.status)}</td>
+        <td class="cell-title">${crmMoney(total)}</td>
+        <td class="cell-muted">${crmMoney(advance)}</td>
+        <td class="cell-muted">${crmMoney(total - advance)}</td>
+        <td>${crmPaymentPill(order.payment_status)}</td>
+        <td class="cell-muted">${crmDate(order.created_at)}</td>
+    </tr>`;
+}
+
+/* ---------- DEAL DONE -> CREATE ORDER ---------- */
+
+function crmDefaultDeliveryDate() {
+    const d = new Date();
+    d.setDate(d.getDate() + 14);
+    const pad = function (n) { return String(n).padStart(2, '0'); };
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+}
+
+// payment_status is derived, never typed: 0 -> unpaid, 0 < x < total -> partial,
+// x >= total -> paid.
+function updateDealPaymentStatus() {
+    const field = document.getElementById('dealPaymentStatus');
+    if (!field) return;
+    const totalEl = document.getElementById('dealTotalAmount');
+    const advanceEl = document.getElementById('dealAdvancePaid');
+    const total = Number((totalEl && totalEl.value) || 0);
+    const advance = Number((advanceEl && advanceEl.value) || 0);
+    const key = crmPaymentStatusFor(total, advance);
+    field.value = ORDER_PAYMENT_LABELS[key]
+        + (key === 'partial' ? ' — balance ' + crmMoney(total - advance) : '');
+}
+
+window.openDealDoneModal = async function (inquiryId) {
+    const inquiry = (crmInquiriesCache || []).find(i => i.id === inquiryId);
+    if (!inquiry) {
+        alert('That inquiry is no longer in the list. Please refresh and try again.');
+        return;
+    }
+
+    // One order per inquiry: never create a duplicate by double-clicking.
+    const existing = await window.supabaseClient
+        .from('orders')
+        .select('id, order_id_string')
+        .eq('inquiry_id', inquiryId)
+        .limit(1);
+    if (!existing.error && existing.data && existing.data.length) {
+        alert('This inquiry already has order ' + (existing.data[0].order_id_string || existing.data[0].id)
+            + '. Manage it in the Confirmed Orders tab.');
+        return;
+    }
+
+    const profile = inquiry.user_id ? crmInquiryProfiles[inquiry.user_id] : null;
+    const service = inquiry.service_id ? crmInquiryServices[inquiry.service_id] : null;
+    const clientName = (profile && (profile.name || profile.email)) || inquiry.name || 'Unknown client';
+
+    const set = function (id, value) {
+        const el = document.getElementById(id);
+        if (el) el.value = value;
+    };
+    set('dealInquiryId', inquiry.id);
+    set('dealClientName', clientName);
+    set('dealServiceName', service ? (service.name || 'Service') : 'No service selected');
+    set('dealPartyName', clientName);
+    set('dealTotalAmount', service && service.base_price ? service.base_price : '');
+    set('dealAdvancePaid', 0);
+    set('dealExpectedDate', crmDefaultDeliveryDate());
+    set('dealOrderDetails', inquiry.message || '');
+    updateDealPaymentStatus();
+    clearAuthStatus('dealDoneStatus');
+
+    openPageModal('dealDoneModal');
+};
+
+const dealDoneForm = document.getElementById('dealDoneForm');
+if (dealDoneForm) {
+    ['dealTotalAmount', 'dealAdvancePaid'].forEach(function (id) {
+        const el = document.getElementById(id);
+        if (el) el.addEventListener('input', updateDealPaymentStatus);
+    });
+
+    dealDoneForm.addEventListener('submit', async function (e) {
+        e.preventDefault();
+        const btn = document.getElementById('dealSubmitBtn');
+        const originalText = btn ? btn.innerHTML : '';
+        const inquiryId = slipFieldValue('dealInquiryId');
+        const partyName = slipFieldValue('dealPartyName');
+        const details = slipFieldValue('dealOrderDetails');
+        const expected = slipFieldValue('dealExpectedDate') || null;
+        const total = Number(slipFieldValue('dealTotalAmount'));
+        const advance = Number(slipFieldValue('dealAdvancePaid') || 0);
+
+        if (!inquiryId) {
+            setAuthStatus('dealDoneStatus', 'error', 'Open this form from an inquiry row.');
+            return;
+        }
+        if (!partyName) {
+            setAuthStatus('dealDoneStatus', 'error', 'Enter the party name.');
+            return;
+        }
+        if (!isFinite(total) || total <= 0) {
+            setAuthStatus('dealDoneStatus', 'error', 'Enter a total amount greater than zero.');
+            return;
+        }
+        if (!isFinite(advance) || advance < 0 || advance > total) {
+            setAuthStatus('dealDoneStatus', 'error', 'The advance must be between 0 and the total amount.');
+            return;
+        }
+        if (details.length < 5) {
+            setAuthStatus('dealDoneStatus', 'error', 'Describe what has to be delivered (at least 5 characters).');
+            return;
+        }
+
+        const inquiry = (crmInquiriesCache || []).find(i => i.id === inquiryId);
+        const payload = {
+            user_id: inquiry ? inquiry.user_id : null,
+            service_id: inquiry ? inquiry.service_id : null,
+            inquiry_id: inquiryId,
+            party_name: partyName,
+            total_amount: total,
+            advance_paid: advance,
+            payment_status: crmPaymentStatusFor(total, advance),
+            order_details: details,
+            expected_delivery_date: expected,
+            status: 'in_process'
+        };
+        // order_id_string is generated by the phase 3 trigger (NN-ORD-2026-001).
+
+        if (btn) { btn.disabled = true; btn.innerHTML = 'Creating order…'; }
+        try {
+            const { data, error } = await window.supabaseClient
+                .from('orders')
+                .insert([payload])
+                .select('id, order_id_string');
+            const failure = crmOrderWriteError(error, data);
+            if (failure) throw failure;
+            const order = data[0];
+
+            const { data: updated, error: statusError } = await window.supabaseClient
+                .from('inquiries')
+                .update({ status: 'deal_done' })
+                .eq('id', inquiryId)
+                .select('id');
+            const statusFailure = crmInquiryWriteError(statusError, updated);
+
+            closePageModal('dealDoneModal');
+            dealDoneForm.reset();
+            if (statusFailure) {
+                alert('Order ' + (order.order_id_string || order.id) + ' created, but the inquiry could not be marked Deal Done: ' + statusFailure.message);
+            } else {
+                alert('✅ Order ' + (order.order_id_string || order.id) + ' created and the inquiry marked Deal Done.');
+            }
+            await Promise.all([loadAdminInquiries(), loadAdminOrders(), loadAdminRevenue()]);
+        } catch (err) {
+            const raw = (err && err.message) || 'Could not create the order.';
+            setAuthStatus('dealDoneStatus', 'error', escapeAdminHtml(raw));
+        } finally {
+            if (btn) { btn.disabled = false; btn.innerHTML = originalText; }
+        }
+    });
+}
+
+/* ---------- SMART SLIP GENERATOR (🧾 tab) ---------- */
+
+// Generic field readers, shared by the Deal Done form and the slip form.
+function slipFieldValue(id) {
+    const el = document.getElementById(id);
+    return el ? String(el.value == null ? '' : el.value).trim() : '';
+}
+
+function slipFieldAmount(id) {
+    const raw = slipFieldValue(id);
+    const num = Number(raw);
+    return isFinite(num) ? num : 0;
+}
+
+function slipOrderQuery() {
+    return window.supabaseClient
+        .from('orders')
+        .select('id, order_id_string, user_id, service_id, party_name, total_amount, advance_paid, payment_status, expected_delivery_date, created_at');
+}
+
+// Accepts an order uuid, an "NN-ORD-2026-001" string or a client user id.
+async function resolveOrderForSlip(reference) {
+    const raw = String(reference || '').trim();
+    if (!raw) return null;
+    const isUuid = UUID_RE.test(raw);
+
+    if (isUuid) {
+        const byId = await slipOrderQuery().eq('id', raw).maybeSingle();
+        if (!byId.error && byId.data) return byId.data;
+    }
+
+    const byString = await slipOrderQuery().eq('order_id_string', raw).maybeSingle();
+    if (!byString.error && byString.data) return byString.data;
+
+    if (isUuid) {
+        const byUser = await slipOrderQuery()
+            .eq('user_id', raw)
+            .order('created_at', { ascending: false })
+            .limit(1);
+        if (!byUser.error && byUser.data && byUser.data.length) return byUser.data[0];
+    }
+
+    return null;
+}
+
+// One slip per order: an existing row is refreshed instead of duplicated, so
+// re-generating or "Send to dashboard" never piles up copies.
+async function saveSlipRecord(orderRow, slipData) {
+    const payload = { slip_data: slipData };
+    if (orderRow && orderRow.id) payload.order_id = orderRow.id;
+
+    if (payload.order_id) {
+        const existing = await window.supabaseClient
+            .from('slips')
+            .select('id')
+            .eq('order_id', payload.order_id)
+            .order('created_at', { ascending: false })
+            .limit(1);
+
+        if (!existing.error && existing.data && existing.data.length) {
+            const updated = await window.supabaseClient
+                .from('slips')
+                .update({ slip_data: slipData })
+                .eq('id', existing.data[0].id)
+                .select('id, order_id, slip_data, created_at');
+            return {
+                row: updated.data && updated.data[0] ? updated.data[0] : null,
+                error: updated.error
+            };
+        }
+    }
+
+    const inserted = await window.supabaseClient
+        .from('slips')
+        .insert([payload])
+        .select('id, order_id, slip_data, created_at');
+
+    return {
+        row: inserted.data && inserted.data[0] ? inserted.data[0] : null,
+        error: inserted.error
+    };
+}
+
+function readSlipForm() {
+    const total = slipFieldAmount('slipTotalAmount');
+    const advance = slipFieldAmount('slipAdvancePaid');
+    const rate = slipFieldAmount('slipExchangeRate');
+    const today = new Date();
+    const pad = function (n) { return String(n).padStart(2, '0'); };
+    const fallbackNumber = 'SLIP-' + today.getFullYear() + pad(today.getMonth() + 1) + pad(today.getDate())
+        + '-' + String(Math.floor(Math.random() * 900) + 100);
+
+    return {
+        slipNumber: slipFieldValue('slipNumber') || fallbackNumber,
+        date: crmDate(today),
+        orderId: slipFieldValue('slipOrderId'),
+        partyId: slipFieldValue('slipPartyId'),
+        companyName: slipFieldValue('slipCompanyName'),
+        companyAddress: slipFieldValue('slipCompanyAddress'),
+        companyPhone: slipFieldValue('slipCompanyPhone'),
+        companyEmail: slipFieldValue('slipCompanyEmail'),
+        companyWebsite: slipFieldValue('slipCompanyWebsite'),
+        clientName: slipFieldValue('slipClientName'),
+        clientCompany: slipFieldValue('slipClientCompany'),
+        clientAddress: slipFieldValue('slipClientAddress'),
+        clientPhone: slipFieldValue('slipClientPhone'),
+        clientEmail: slipFieldValue('slipClientEmail'),
+        bankName: slipFieldValue('slipBankName'),
+        accountTitle: slipFieldValue('slipAccountTitle'),
+        accountNumber: slipFieldValue('slipAccountNumber'),
+        bankIban: slipFieldValue('slipBankIban'),
+        currency: slipFieldValue('slipCurrency') || 'PKR',
+        exchangeRate: rate > 0 ? rate : 1,
+        employeeName: slipFieldValue('slipEmployeeName'),
+        description: slipFieldValue('slipDescription'),
+        totalAmount: total,
+        advancePaid: advance,
+        paymentStatus: crmPaymentStatusFor(total, advance)
+    };
+}
+
+window.generateSlip = async function () {
+    const btn = document.getElementById('generateSlipBtn');
+    const originalText = btn ? btn.innerHTML : '';
+    const slipData = readSlipForm();
+
+    if (!slipData.clientName) {
+        setAuthStatus('slipStatus', 'error', 'Enter the client name before generating the slip.');
+        return;
+    }
+    if (!(slipData.totalAmount > 0)) {
+        setAuthStatus('slipStatus', 'error', 'Enter a total amount greater than zero.');
+        return;
+    }
+
+    let orderRow = null;
+    if (slipData.orderId) {
+        orderRow = await resolveOrderForSlip(slipData.orderId);
+        if (!orderRow) {
+            if (!confirm('No order matches "' + slipData.orderId + '". Generate the slip without linking it to an order?')) return;
+        } else {
+            slipData.orderId = orderRow.order_id_string || slipData.orderId;
+            if (!slipData.partyId && orderRow.user_id) slipData.partyId = orderRow.user_id;
+        }
+    }
+
+    if (btn) { btn.disabled = true; btn.innerHTML = 'Generating…'; }
+    try {
+        const result = await saveSlipRecord(orderRow, slipData);
+        const blocked = result.error || !result.row;
+
+        crmLastSlip = slipData;
+        crmLastSlipRow = result.row || null;
+
+        const preview = document.getElementById('slipPreview');
+        const wrap = document.getElementById('slipResultWrap');
+        if (preview) preview.innerHTML = window.renderSlipHtml(slipData);
+        if (wrap) wrap.style.display = 'block';
+        if (wrap && wrap.scrollIntoView) {
+            try { wrap.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) { /* older browsers */ }
+        }
+
+        if (blocked) {
+            const reason = (result.error && result.error.message) || 'the "slips" row level security policies blocked this account';
+            setAuthStatus('slipStatus', 'error',
+                'Slip generated but NOT saved: ' + escapeAdminHtml(reason)
+                + '. Run ' + escapeAdminHtml(DEALS_MIGRATION) + ' in the Supabase SQL Editor.');
+        } else if (orderRow) {
+            setAuthStatus('slipStatus', 'success',
+                '✅ Slip saved and linked to ' + escapeAdminHtml(slipData.orderId) + ' — the client can open it from My Orders.');
+        } else {
+            setAuthStatus('slipStatus', 'success',
+                '✅ Slip saved (not linked to an order). Use "Send to User Dashboard" to attach it to an order.');
+        }
+    } catch (err) {
+        setAuthStatus('slipStatus', 'error', escapeAdminHtml((err && err.message) || 'Could not generate the slip.'));
+    } finally {
+        if (btn) { btn.disabled = false; btn.innerHTML = originalText; }
+    }
+};
+
+// Fill the form from an existing order (Order ID + Party ID at the top).
+window.loadSlipFromOrder = async function () {
+    const reference = slipFieldValue('slipOrderId');
+    if (!reference) {
+        setAuthStatus('slipStatus', 'error', 'Enter an Order ID first (e.g. NN-ORD-2026-001).');
+        return;
+    }
+
+    const order = await resolveOrderForSlip(reference);
+    if (!order) {
+        setAuthStatus('slipStatus', 'error', 'No order matches "' + escapeAdminHtml(reference) + '".');
+        return;
+    }
+
+    const set = function (id, value) {
+        const el = document.getElementById(id);
+        if (el) el.value = value == null ? '' : value;
+    };
+    set('slipOrderId', order.order_id_string || order.id);
+    if (order.user_id) set('slipPartyId', order.user_id);
+    set('slipTotalAmount', crmMoneyValue(order.total_amount));
+    set('slipAdvancePaid', crmMoneyValue(order.advance_paid));
+    if (order.party_name) set('slipClientName', order.party_name);
+
+    if (order.user_id) {
+        const { data: profile } = await window.supabaseClient
+            .from('profiles')
+            .select('name, email')
+            .eq('id', order.user_id)
+            .maybeSingle();
+        if (profile) {
+            if (profile.name) set('slipClientName', profile.name);
+            if (profile.email) set('slipClientEmail', profile.email);
+        }
+    }
+
+    if (order.service_id) {
+        const { data: service } = await window.supabaseClient
+            .from('services')
+            .select('name')
+            .eq('id', order.service_id)
+            .maybeSingle();
+        if (service && service.name) set('slipDescription', service.name);
+    }
+
+    setAuthStatus('slipStatus', 'info', 'Loaded order ' + escapeAdminHtml(order.order_id_string || order.id) + '. Press Generate Slip when the details look right.');
+};
+
+window.printSlip = function () {
+    if (!crmLastSlip) {
+        alert('Generate a slip first.');
+        return;
+    }
+    // Opens the printable modal and calls window.print() once it has painted.
+    window.printSlipDocument(crmLastSlip);
+};
+
+window.emailSlip = function () {
+    if (!crmLastSlip) {
+        alert('Generate a slip first.');
+        return;
+    }
+    const s = crmLastSlip;
+    const total = Number(s.totalAmount) || 0;
+    const advance = Number(s.advancePaid) || 0;
+    const cur = String(s.currency || 'PKR').toUpperCase();
+    const money = function (value) {
+        return cur + ' ' + (Number(value) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    };
+
+    const subject = 'Payment Slip ' + (s.slipNumber || '') + (s.orderId ? ' — ' + s.orderId : '');
+    const lines = [
+        s.companyName || 'NEXIFY NOVA',
+        s.companyAddress || '',
+        [s.companyPhone, s.companyEmail, s.companyWebsite].filter(Boolean).join(' · '),
+        '',
+        'Payment Slip: ' + (s.slipNumber || '—'),
+        'Date: ' + (s.date || ''),
+        'Order ID: ' + (s.orderId || '—'),
+        'Party ID: ' + (s.partyId || '—'),
+        '',
+        'Client: ' + (s.clientName || '—'),
+        s.clientCompany ? 'Company: ' + s.clientCompany : '',
+        s.clientAddress ? 'Address: ' + s.clientAddress : '',
+        '',
+        'Bank: ' + (s.bankName || '—'),
+        'Account Title: ' + (s.accountTitle || '—'),
+        'Account Number: ' + (s.accountNumber || '—'),
+        s.bankIban ? 'IBAN: ' + s.bankIban : '',
+        '',
+        'Description: ' + (s.description || '—'),
+        'Total Amount: ' + money(total),
+        'Advance Paid: ' + money(advance),
+        'Balance Due: ' + money(total - advance),
+        '',
+        'Prepared by: ' + (s.employeeName || 'Admin')
+    ].filter(function (line) { return line !== ''; }).join('\n');
+
+    window.location.href = 'mailto:' + encodeURIComponent(s.clientEmail || '')
+        + '?subject=' + encodeURIComponent(subject)
+        + '&body=' + encodeURIComponent(lines);
+};
+
+// Attach the generated slip to an order so it shows on the client dashboard.
+window.sendSlipToDashboard = async function () {
+    if (!crmLastSlip) {
+        alert('Generate a slip first.');
+        return;
+    }
+    const target = slipFieldValue('slipShareTarget');
+    if (!target) {
+        setAuthStatus('slipStatus', 'error', 'Enter the User ID or Order ID to send this slip to.');
+        return;
+    }
+
+    const order = await resolveOrderForSlip(target);
+    if (!order) {
+        setAuthStatus('slipStatus', 'error', 'No order matches "' + escapeAdminHtml(target) + '". Use the NN-ORD-… id or the client user id.');
+        return;
+    }
+
+    const result = await saveSlipRecord(order, crmLastSlip);
+    if (result.error) {
+        setAuthStatus('slipStatus', 'error', escapeAdminHtml(result.error.message || 'Could not save the slip.'));
+        return;
+    }
+    if (!result.row) {
+        setAuthStatus('slipStatus', 'error',
+            'Nothing was saved — the "slips" row level security policies blocked this account. Run '
+            + escapeAdminHtml(DEALS_MIGRATION) + ' in the Supabase SQL Editor.');
+        return;
+    }
+
+    crmLastSlipRow = result.row;
+    crmLastSlip = Object.assign({}, crmLastSlip, {
+        orderId: order.order_id_string || crmLastSlip.orderId,
+        partyId: crmLastSlip.partyId || order.user_id || ''
+    });
+    const preview = document.getElementById('slipPreview');
+    if (preview) preview.innerHTML = window.renderSlipHtml(crmLastSlip);
+    const shareInput = document.getElementById('slipShareTarget');
+    if (shareInput) shareInput.value = '';
+    setAuthStatus('slipStatus', 'success',
+        '✅ Slip sent to ' + escapeAdminHtml(order.order_id_string || order.id)
+        + ' — it now shows under the client\'s My Orders tab.');
+};
+
+window.resetSlipForm = function () {
+    ['slipOrderId', 'slipPartyId', 'slipClientName', 'slipClientCompany', 'slipClientAddress',
+     'slipClientPhone', 'slipClientEmail', 'slipBankName', 'slipAccountTitle', 'slipAccountNumber',
+     'slipBankIban', 'slipDescription', 'slipTotalAmount', 'slipEmployeeName', 'slipNumber',
+     'slipShareTarget'].forEach(function (id) {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+    });
+    const advance = document.getElementById('slipAdvancePaid');
+    if (advance) advance.value = 0;
+    const rate = document.getElementById('slipExchangeRate');
+    if (rate) rate.value = 1;
+    const currency = document.getElementById('slipCurrency');
+    if (currency) currency.value = 'PKR';
+    const company = document.getElementById('slipCompanyName');
+    if (company) company.value = 'NEXIFY NOVA';
+
+    const wrap = document.getElementById('slipResultWrap');
+    if (wrap) wrap.style.display = 'none';
+    const preview = document.getElementById('slipPreview');
+    if (preview) preview.innerHTML = '';
+    crmLastSlip = null;
+    crmLastSlipRow = null;
+    clearAuthStatus('slipStatus');
+};
+
+// "Slip" button on an order row: open the generator pre-filled.
+window.openSlipForOrder = async function (orderId) {
+    let order = (crmOrdersCache || []).find(o => String(o.id) === String(orderId));
+    if (!order) order = await resolveOrderForSlip(orderId);
+    if (!order) {
+        alert('That order could not be found. Refresh the list and try again.');
+        return;
+    }
+    if (typeof window.switchTab === 'function') window.switchTab('slip');
+    const field = document.getElementById('slipOrderId');
+    if (field) field.value = order.order_id_string || order.id;
+    await window.loadSlipFromOrder();
+};
+
+console.log('✅ CRM phase 3 (orders, revenue, slips) loaded.');

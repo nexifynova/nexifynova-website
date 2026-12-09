@@ -794,6 +794,9 @@
                 <button onclick="switchTab('services')">🧾 Manage Services</button>
                 <button onclick="switchTab('offers')">🏷️ Manage Offers</button>
                 <button onclick="switchTab('inquiries')">📨 Orders From Outsider</button>
+                <button onclick="switchTab('orders')">📦 Confirmed Orders</button>
+                <button onclick="switchTab('revenue')">💰 Revenue</button>
+                <button onclick="switchTab('slip')">🧾 Generate Slip</button>
 
             </div>
 
@@ -972,6 +975,149 @@
                 <div id="adminInquiriesTableWrap" class="admin-table-wrap"></div>
             </div>
 
+            <!-- CONFIRMED ORDERS TAB (CRM phase 3) -->
+            <div id="ordersTab" style="display:none;">
+                <div class="admin-project-form" style="border-style:solid;">
+                    <h3>📦 Confirmed Orders</h3>
+                    <p style="font-size:0.85rem; color:var(--text-muted); margin-bottom:0;">Every inquiry you mark as <strong>Deal Done</strong> becomes an order here. Use the sub-tabs to switch between work that is still <strong>In Process</strong> and orders that are <strong>Completed</strong>.</p>
+                </div>
+                <div class="admin-tabs" style="margin-bottom:18px;">
+                    <button type="button" class="active" id="btnOrdersInProcess" onclick="switchOrderView('in_process')">🛠️ In Process</button>
+                    <button type="button" id="btnOrdersCompleted" onclick="switchOrderView('completed')">✅ Completed</button>
+                </div>
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:15px;">
+                    <h3 style="margin:0;" id="ordersViewHeading">In Process Orders</h3>
+                    <button type="button" class="btn btn-outline btn-sm" onclick="loadAdminOrders()"><i class="fas fa-rotate"></i> Refresh</button>
+                </div>
+                <div id="adminOrdersTableWrap" class="admin-table-wrap"></div>
+            </div>
+
+            <!-- REVENUE TAB (CRM phase 3) -->
+            <div id="revenueTab" style="display:none;">
+                <div class="admin-project-form" style="border-style:solid;">
+                    <h3>💰 Revenue Management</h3>
+                    <p style="font-size:0.85rem; color:var(--text-muted); margin-bottom:0;">Totals are calculated from the <strong>orders</strong> table. <em>Expected</em> counts work still in process, <em>Earned</em> counts completed orders and <em>Cancelled / Lost</em> counts orders that never happened.</p>
+                </div>
+                <div class="revenue-cards">
+                    <div class="revenue-card expected">
+                        <span class="revenue-label"><i class="fas fa-hourglass-half"></i> Expected Revenue</span>
+                        <span class="revenue-value" id="revExpected">PKR 0</span>
+                        <small id="revExpectedCount">0 in process orders</small>
+                    </div>
+                    <div class="revenue-card earned">
+                        <span class="revenue-label"><i class="fas fa-circle-check"></i> Revenue Earned</span>
+                        <span class="revenue-value" id="revEarned">PKR 0</span>
+                        <small id="revEarnedCount">0 completed orders</small>
+                    </div>
+                    <div class="revenue-card lost">
+                        <span class="revenue-label"><i class="fas fa-ban"></i> Cancelled / Lost</span>
+                        <span class="revenue-value" id="revLost">PKR 0</span>
+                        <small id="revLostCount">0 cancelled orders</small>
+                    </div>
+                </div>
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:15px;">
+                    <h3 style="margin:0;">All Orders</h3>
+                    <button type="button" class="btn btn-outline btn-sm" onclick="loadAdminRevenue()"><i class="fas fa-rotate"></i> Refresh</button>
+                </div>
+                <div id="revenueTableWrap" class="admin-table-wrap"></div>
+            </div>
+
+            <!-- SMART SLIP GENERATOR TAB (CRM phase 3) -->
+            <div id="slipTab" style="display:none;">
+                <div class="admin-project-form" style="border-style:solid;">
+                    <h3>🧾 Smart Slip Generator</h3>
+                    <p style="font-size:0.85rem; color:var(--text-muted); margin-bottom:0;">Fill the form, press <strong>Generate Slip</strong> and a printable payment slip appears below. Every slip is stored in the <code>slips</code> table so the client can open it from <strong>My Orders</strong>.</p>
+                </div>
+
+                <div class="admin-project-form">
+                    <h3>🔗 Order Link</h3>
+                    <div class="admin-form-grid">
+                        <div class="form-group"><label for="slipOrderId">Order ID</label><input type="text" id="slipOrderId" placeholder="e.g. NN-ORD-2026-001" /></div>
+                        <div class="form-group"><label for="slipPartyId">Party ID</label><input type="text" id="slipPartyId" placeholder="Client user id or party reference" /></div>
+                    </div>
+                    <button type="button" class="btn btn-outline" onclick="loadSlipFromOrder()" style="width:100%; justify-content:center; margin-bottom:8px;"><i class="fas fa-download"></i> Load Details From Order</button>
+                </div>
+
+                <div class="admin-project-form">
+                    <h3>🏢 Company Settings</h3>
+                    <div class="admin-form-grid">
+                        <div class="form-group"><label for="slipCompanyName">Company Name</label><input type="text" id="slipCompanyName" value="NEXIFY NOVA" /></div>
+                        <div class="form-group"><label for="slipCompanyPhone">Company Phone</label><input type="text" id="slipCompanyPhone" placeholder="+44 7564 920084" /></div>
+                    </div>
+                    <div class="form-group"><label for="slipCompanyAddress">Company Address</label><input type="text" id="slipCompanyAddress" placeholder="Berkeley square House, London W1J 6JD" /></div>
+                    <div class="admin-form-grid">
+                        <div class="form-group"><label for="slipCompanyEmail">Company Email</label><input type="email" id="slipCompanyEmail" placeholder="info@nexifynova.co.uk" /></div>
+                        <div class="form-group"><label for="slipCompanyWebsite">Company Website</label><input type="text" id="slipCompanyWebsite" placeholder="www.nexifynova.co.uk" /></div>
+                    </div>
+                </div>
+
+                <div class="admin-project-form">
+                    <h3>👤 Client Details</h3>
+                    <div class="admin-form-grid">
+                        <div class="form-group"><label for="slipClientName">Client Name</label><input type="text" id="slipClientName" placeholder="Muhammad Ali" /></div>
+                        <div class="form-group"><label for="slipClientCompany">Client Company</label><input type="text" id="slipClientCompany" placeholder="Ali Traders Ltd" /></div>
+                    </div>
+                    <div class="form-group"><label for="slipClientAddress">Client Address</label><input type="text" id="slipClientAddress" placeholder="Street, City, Country" /></div>
+                    <div class="admin-form-grid">
+                        <div class="form-group"><label for="slipClientPhone">Client Phone</label><input type="text" id="slipClientPhone" placeholder="+44 7123 456789" /></div>
+                        <div class="form-group"><label for="slipClientEmail">Client Email</label><input type="email" id="slipClientEmail" placeholder="client@example.com" /></div>
+                    </div>
+                </div>
+
+                <div class="admin-project-form">
+                    <h3>🏦 Bank Details</h3>
+                    <div class="admin-form-grid">
+                        <div class="form-group"><label for="slipBankName">Bank Name</label><input type="text" id="slipBankName" placeholder="Meezan Bank" /></div>
+                        <div class="form-group"><label for="slipAccountTitle">Account Title</label><input type="text" id="slipAccountTitle" placeholder="Nexify Nova" /></div>
+                    </div>
+                    <div class="admin-form-grid">
+                        <div class="form-group"><label for="slipAccountNumber">Account Number</label><input type="text" id="slipAccountNumber" placeholder="1234-5678901-2" /></div>
+                        <div class="form-group"><label for="slipBankIban">IBAN</label><input type="text" id="slipBankIban" placeholder="PK00MEZN0000000000000000" /></div>
+                    </div>
+                </div>
+
+                <div class="admin-project-form">
+                    <h3>💱 Currency & Amounts</h3>
+                    <div class="admin-form-grid">
+                        <div class="form-group"><label for="slipCurrency">Currency</label>
+                            <select id="slipCurrency">
+                                <option value="PKR">PKR — Pakistani Rupee</option>
+                                <option value="USD">USD — US Dollar</option>
+                                <option value="GBP">GBP — Pound Sterling</option>
+                                <option value="EUR">EUR — Euro</option>
+                                <option value="AED">AED — UAE Dirham</option>
+                            </select>
+                        </div>
+                        <div class="form-group"><label for="slipExchangeRate">PKR Exchange Rate</label><input type="number" id="slipExchangeRate" min="0" step="0.0001" value="1" /></div>
+                    </div>
+                    <div class="form-group"><label for="slipDescription">Service / Description</label><input type="text" id="slipDescription" placeholder="e.g. E-Commerce Store Development" /></div>
+                    <div class="admin-form-grid">
+                        <div class="form-group"><label for="slipTotalAmount">Total Amount</label><input type="number" id="slipTotalAmount" min="0" step="0.01" placeholder="0.00" /></div>
+                        <div class="form-group"><label for="slipAdvancePaid">Advance Paid</label><input type="number" id="slipAdvancePaid" min="0" step="0.01" value="0" /></div>
+                    </div>
+                    <div class="admin-form-grid">
+                        <div class="form-group"><label for="slipEmployeeName">Employee Name</label><input type="text" id="slipEmployeeName" placeholder="Prepared by…" /></div>
+                        <div class="form-group"><label for="slipNumber">Slip Number</label><input type="text" id="slipNumber" placeholder="Auto" /></div>
+                    </div>
+                    <button type="button" id="generateSlipBtn" class="btn btn-primary" onclick="generateSlip()" style="width:100%; justify-content:center; margin-top:6px;"><i class="fas fa-wand-magic-sparkles"></i> Generate Slip</button>
+                    <button type="button" class="btn btn-outline" onclick="resetSlipForm()" style="width:100%; justify-content:center; margin-top:10px;"><i class="fas fa-undo"></i> Reset Form</button>
+                    <div class="auth-status" id="slipStatus" role="status" aria-live="polite"></div>
+                </div>
+
+                <div id="slipResultWrap" style="display:none;">
+                    <div class="slip-toolbar no-print">
+                        <button type="button" class="btn btn-primary btn-sm" onclick="printSlip()"><i class="fas fa-print"></i> Print</button>
+                        <button type="button" class="btn btn-outline btn-sm" onclick="emailSlip()"><i class="fas fa-envelope"></i> Send to Email</button>
+                        <div class="slip-share">
+                            <input type="text" id="slipShareTarget" placeholder="User ID or Order ID" />
+                            <button type="button" class="btn btn-primary btn-sm" onclick="sendSlipToDashboard()"><i class="fas fa-share-nodes"></i> Send to User Dashboard</button>
+                        </div>
+                    </div>
+                    <div class="slip-preview-holder">
+                        <div id="slipPreview"></div>
+                    </div>
+                </div>
+            </div>
         </div>
     </div>
 
@@ -1214,9 +1360,27 @@
             <div class="client-services-grid" id="clientServicesGrid">
                 <p class="admin-table-empty">Loading services…</p>
             </div>
-            <h3 class="client-inquiries-heading"><i class="fas fa-inbox"></i> My Inquiries</h3>
-            <div class="client-inquiry-list" id="clientInquiriesList">
-                <p class="admin-table-empty">Loading your inquiries…</p>
+            <div class="client-dash-tabs">
+                <button type="button" class="active" id="clientTabInquiries" onclick="switchClientView('inquiries')"><i class="fas fa-inbox"></i> My Inquiries</button>
+                <button type="button" id="clientTabOrders" onclick="switchClientView('orders')"><i class="fas fa-box"></i> My Orders</button>
+            </div>
+            <div id="clientInquiriesSection">
+                <h3 class="client-inquiries-heading"><i class="fas fa-inbox"></i> My Inquiries</h3>
+                <div class="client-inquiry-list" id="clientInquiriesList">
+                    <p class="admin-table-empty">Loading your inquiries…</p>
+                </div>
+            </div>
+            <div id="clientOrdersSection" style="display:none;">
+                <div class="client-services-head" style="align-items:center; margin-bottom:14px;">
+                    <div>
+                        <h3 class="client-inquiries-heading" style="margin-bottom:4px;"><i class="fas fa-box"></i> My Orders</h3>
+                        <p class="client-section-note">Confirmed deals appear here with their progress, payment position and payment slip.</p>
+                    </div>
+                    <button type="button" class="btn btn-outline btn-sm" onclick="loadClientOrders()"><i class="fas fa-rotate"></i> Refresh</button>
+                </div>
+                <div class="client-order-list" id="clientOrdersList">
+                    <p class="admin-table-empty">Loading your orders…</p>
+                </div>
             </div>
         </div>
     </div>
@@ -1242,6 +1406,49 @@
                     <div class="auth-status" id="inquiryStatus" role="status" aria-live="polite"></div>
                 </form>
             </div>
+        </div>
+    </div>
+
+    <!-- DEAL DONE — CREATE ORDER MODAL (CRM phase 3) -->
+    <div id="dealDoneModal" class="page-modal" style="z-index: 2800;">
+        <button class="modal-close-btn" onclick="closePageModal('dealDoneModal')">&times;</button>
+        <div class="modal-page-content" style="max-width: 680px; padding-top: 90px;">
+            <div class="admin-project-form" style="background: var(--bg-card);">
+                <h3><i class="fas fa-handshake" style="color: var(--accent-gold);"></i> Deal Done — Create Order</h3>
+                <p style="font-size:0.85rem; color:var(--text-muted); margin-bottom:18px;">The inquiry is confirmed. Fill in the agreed amount and delivery date — a new order is created and the inquiry is marked as <strong>Deal Done</strong>.</p>
+                <form id="dealDoneForm">
+                    <input type="hidden" id="dealInquiryId" value="" />
+                    <div class="admin-form-grid">
+                        <div class="form-group"><label for="dealClientName">Client</label><input type="text" id="dealClientName" class="inquiry-readonly" readonly /></div>
+                        <div class="form-group"><label for="dealServiceName">Service</label><input type="text" id="dealServiceName" class="inquiry-readonly" readonly /></div>
+                    </div>
+                    <div class="form-group"><label for="dealPartyName">Party Name *</label><input type="text" id="dealPartyName" required placeholder="Company / person this order belongs to" /></div>
+                    <div class="admin-form-grid">
+                        <div class="form-group"><label for="dealTotalAmount">Total Amount (PKR) *</label><input type="number" id="dealTotalAmount" min="0" step="0.01" required placeholder="0.00" /></div>
+                        <div class="form-group"><label for="dealAdvancePaid">Advance Paid (PKR)</label><input type="number" id="dealAdvancePaid" min="0" step="0.01" value="0" /></div>
+                    </div>
+                    <div class="admin-form-grid">
+                        <div class="form-group"><label for="dealExpectedDate">Expected Delivery Date</label><input type="date" id="dealExpectedDate" /></div>
+                        <div class="form-group"><label for="dealPaymentStatus">Payment Status</label><input type="text" id="dealPaymentStatus" class="inquiry-readonly" readonly value="Unpaid" /></div>
+                    </div>
+                    <div class="form-group"><label for="dealOrderDetails">Order Details *</label><textarea id="dealOrderDetails" rows="4" required placeholder="What has to be built / delivered, plus anything agreed with the client."></textarea></div>
+                    <button type="submit" id="dealSubmitBtn" class="btn btn-primary" style="width:100%;justify-content:center;"><i class="fas fa-circle-check"></i> Create Order &amp; Mark Deal Done</button>
+                    <button type="button" class="btn btn-outline" onclick="closePageModal('dealDoneModal')" style="width:100%; justify-content:center; margin-top:10px;"><i class="fas fa-times"></i> Cancel</button>
+                    <div class="auth-status" id="dealDoneStatus" role="status" aria-live="polite"></div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- PRINTABLE SLIP MODAL (CRM phase 3, shared by admin + client) -->
+    <div id="slipViewModal" class="page-modal" style="background: rgba(0,0,0,0.9); z-index: 9998;">
+        <button class="modal-close-btn no-print" onclick="closePageModal('slipViewModal')">&times;</button>
+        <div class="modal-page-content" style="max-width: 900px; padding-top: 80px;">
+            <div class="slip-toolbar no-print">
+                <button type="button" class="btn btn-primary btn-sm" onclick="window.print()"><i class="fas fa-print"></i> Print</button>
+                <button type="button" class="btn btn-outline btn-sm" onclick="closePageModal('slipViewModal')"><i class="fas fa-times"></i> Close</button>
+            </div>
+            <div id="slipViewBody"></div>
         </div>
     </div>
 
