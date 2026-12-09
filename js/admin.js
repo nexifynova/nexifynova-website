@@ -80,10 +80,13 @@ window.openAdminPanel = async function () {
     loadAdminOrders();
     loadAdminRevenue();
     buildNavControlList();
+    // Bell + ticker + voice alerts (public.notify_events).
+    startAdminNotifications();
 };
 
 window.logoutAdmin = function () {
     sessionStorage.removeItem('adminRequested');
+    stopAdminNotifications();
     ['adminPage', 'adminManageOrdersPage', 'employeeDetailPage', 'chatModal', 'invoiceModal'].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.style.display = 'none';
@@ -1243,6 +1246,18 @@ window.saveSiteSettings = async function () {
         if (chk && chk.checked) nav_items.push(id);
     });
 
+    // Keep the two fields in sync: a section that is ON must never keep its
+    // navbar link in the hidden list, otherwise the homepage shows the section
+    // but not the link that scrolls to it (the Testimonials bug).
+    const sectionNavMap = (window.NexifySettings && window.NexifySettings.SECTION_NAV_MAP)
+        || { testimonials: 'nav-testimonials', showcase: 'nav-showcase' };
+    Object.keys(sectionNavMap).forEach(section => {
+        if (hidden_sections.includes(section)) return;
+        const navId = sectionNavMap[section];
+        const index = nav_items.indexOf(navId);
+        if (index !== -1) nav_items.splice(index, 1);
+    });
+
     const btn = document.querySelector('#settingsTab button.btn-primary');
     const originalLabel = btn ? btn.innerHTML : '';
     if (btn) { btn.disabled = true; btn.innerHTML = 'Saving...'; }
@@ -1291,6 +1306,16 @@ window.saveSiteSettings = async function () {
             if (typeof window.refreshSiteSettings === 'function') window.refreshSiteSettings();
         }
         updateSettingsLiveStatus(saved.hidden_sections || []);
+        // Re-draw the controls from the verified row so the checkbox next to
+        // "Testimonials" matches what the homepage is showing right now.
+        const savedHidden = saved.hidden_sections || [];
+        const savedT = document.getElementById('toggleTestimonials');
+        if (savedT) savedT.checked = !savedHidden.includes('testimonials');
+        const savedS = document.getElementById('toggleShowcase');
+        if (savedS) savedS.checked = !savedHidden.includes('showcase');
+        if (typeof window.buildNavControlList === 'function') {
+            window.buildNavControlList(saved.nav_items || [], saved.nav_order || []);
+        }
         alert('✅ Settings saved and verified.');
     } finally {
         if (btn) { btn.disabled = false; btn.innerHTML = originalLabel; }
@@ -1333,10 +1358,12 @@ window.buildNavControlList = async function (hiddenNavs, order) {
         });
     }
 
+    // Checked = "hide this link" (the same field the homepage reads).
     list.innerHTML = knownNavs.map(n => `
         <div class="nav-item-row" data-id="${n.id}" style="display:flex; align-items:center; gap:10px; padding:8px 12px; background:var(--bg-secondary); border-radius:6px; border:1px solid var(--border-subtle);">
-            <input type="checkbox" ${hiddenNavs.includes(n.id) ? 'checked' : ''} />
+            <input type="checkbox" ${hiddenNavs.includes(n.id) ? 'checked' : ''} title="Tick to hide this link" />
             <span style="flex:1;">${n.label}</span>
+            <small style="color:var(--text-muted); font-size:0.7rem; margin-right:4px;">Hide</small>
             <button class="btn btn-outline" onclick="moveNavItem(this,-1)" style="padding:2px 8px; font-size:0.7rem;"><i class="fas fa-arrow-up"></i></button>
             <button class="btn btn-outline" onclick="moveNavItem(this,1)" style="padding:2px 8px; font-size:0.7rem;"><i class="fas fa-arrow-down"></i></button>
         </div>
@@ -1537,6 +1564,13 @@ async function loadAdminServices() {
     wrap.innerHTML = crmTableMessage('Loading services…');
     const { data: offers } = await fetchCrmOffers();
     renderCrmOfferOptions(offers);
+    // Plans for every service, so the table can show "2 plans · from PKR x/mo".
+    const { data: planRows, error: planReadError } = await window.supabaseClient
+        .from('service_plans')
+        .select('*')
+        .order('sort_order', { ascending: true });
+    if (planReadError) console.warn('service_plans read failed:', planReadError.message);
+    crmPlansCache = planRows || [];
     const { data, error } = await window.supabaseClient
         .from('services')
         .select('*')
@@ -1555,6 +1589,11 @@ async function loadAdminServices() {
     }
     const offerById = {};
     (offers || []).forEach(o => { offerById[o.id] = o; });
+    const plansByService = {};
+    (crmPlansCache || []).forEach(plan => {
+        if (!plansByService[plan.service_id]) plansByService[plan.service_id] = [];
+        plansByService[plan.service_id].push(plan);
+    });
     wrap.innerHTML = `
         <table class="admin-table">
             <thead>
@@ -1562,6 +1601,7 @@ async function loadAdminServices() {
                     <th>Service</th>
                     <th>Base Price</th>
                     <th>Offer</th>
+                    <th>Plans</th>
                     <th>Status</th>
                     <th>Created</th>
                     <th style="text-align:right;">Actions</th>
@@ -1573,6 +1613,12 @@ async function loadAdminServices() {
                     const offerCell = offer
                         ? `<span class="cell-title">${escapeAdminHtml(offer.title || 'Untitled offer')}</span>${offer.discount_text ? `<br><span class="cell-muted">${escapeAdminHtml(offer.discount_text)}</span>` : ''}${offer.is_active ? '' : '<br><span class="cell-muted">(inactive)</span>'}`
                         : '<span class="cell-muted">—</span>';
+                    const plans = plansByService[s.id] || [];
+                    const planCell = plans.length
+                        ? `<span class="cell-title">${plans.length} plan${plans.length === 1 ? '' : 's'}</span>`
+                          + `<br><span class="cell-muted">${escapeAdminHtml(plans.map(p => p.plan_name).join(' · '))}</span>`
+                          + (s.discount_applies_to_all_plans ? '<br><span class="cell-muted">discount on every plan</span>' : '')
+                        : '<span class="cell-muted">One-time only</span>';
                     return `
                     <tr>
                         <td>
@@ -1581,6 +1627,7 @@ async function loadAdminServices() {
                         </td>
                         <td class="cell-price">${crmMoney(s.base_price)}</td>
                         <td>${offerCell}</td>
+                        <td>${planCell}</td>
                         <td>${crmStatusPill(s.is_active)}</td>
                         <td class="cell-muted">${crmDate(s.created_at)}</td>
                         <td>
@@ -1603,6 +1650,9 @@ window.resetServiceForm = function () {
     if (editId) editId.value = '';
     const active = document.getElementById('serviceActive');
     if (active) active.checked = true;
+    const discountAll = document.getElementById('serviceDiscountAllPlans');
+    if (discountAll) discountAll.checked = false;
+    renderPlanRows([]);
     const heading = document.getElementById('serviceFormHeading');
     if (heading) heading.textContent = '➕ Add New Service';
     renderCrmOfferOptions(crmOffersCache);
@@ -1621,6 +1671,7 @@ if (serviceForm) {
             description: document.getElementById('serviceDescription').value.trim() || null,
             base_price: priceValue === '' ? 0 : Number(priceValue),
             offer_id: document.getElementById('serviceOffer').value || null,
+            discount_applies_to_all_plans: !!(document.getElementById('serviceDiscountAllPlans') || {}).checked,
             is_active: document.getElementById('serviceActive').checked
         };
         if (!payload.name) { alert('Please enter a service name.'); return; }
@@ -1636,6 +1687,12 @@ if (serviceForm) {
             const { data, error } = await query;
             const failure = crmWriteError(error, data, 'services');
             if (failure) throw failure;
+
+            // The plans belong to the service, so they can only be written once
+            // the service row exists (insert) or is known (update).
+            const serviceId = editId || (data && data[0] ? data[0].id : null);
+            if (serviceId) await saveServicePlans(serviceId, collectPlanRows());
+
             alert(editId ? '✅ Service updated!' : '✅ Service created!');
             window.resetServiceForm();
             await loadAdminServices();
@@ -1658,6 +1715,9 @@ window.editAdminService = function (id) {
         (service.base_price === null || service.base_price === undefined) ? '' : service.base_price;
     renderCrmOfferOptions(crmOffersCache, service.offer_id || null);
     document.getElementById('serviceActive').checked = !!service.is_active;
+    const discountAll = document.getElementById('serviceDiscountAllPlans');
+    if (discountAll) discountAll.checked = service.discount_applies_to_all_plans === true;
+    renderPlanRows((crmPlansCache || []).filter(plan => plan.service_id === service.id));
     document.getElementById('serviceFormHeading').textContent = '✏️ Edit Service';
     const form = document.getElementById('serviceForm');
     if (form && form.scrollIntoView) form.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -1682,6 +1742,134 @@ window.deleteAdminService = async function (id) {
 };
 
 /* ============================================================
+   CRM — MULTI-INSTALLMENT PLANS (per service)
+   Table: public.service_plans
+   SQL:   supabase/migrations/20261214_service_plans_admin_notifications.sql
+   ============================================================ */
+
+const PLAN_MIGRATION_FILE = 'supabase/migrations/20261214_service_plans_admin_notifications.sql';
+
+function planErrorMessage(error) {
+    const message = (error && error.message) || '';
+    if (error && (error.code === '42P01' || /does not exist/i.test(message))) {
+        return 'The "service_plans" table does not exist yet. Run ' + PLAN_MIGRATION_FILE + ' in the Supabase SQL Editor.';
+    }
+    return message || 'Could not save the plans.';
+}
+
+// One editable plan row. `plan` is a row from public.service_plans (or null for
+// a brand-new row), so the edit form can show what is stored.
+window.addPlanRow = function (plan) {
+    const wrap = document.getElementById('servicePlanRows');
+    if (!wrap) return;
+    const p = plan || {};
+    const row = document.createElement('div');
+    row.className = 'crm-plan-row';
+    row.setAttribute('data-plan-id', p.id || '');
+    row.innerHTML = `
+        <div class="crm-plan-row-top">
+            <input type="text" class="plan-name" placeholder="Plan name — e.g. 3 Months Easy Plan" value="${escapeAdminHtml(p.plan_name || '')}" />
+            <label class="admin-check-row crm-plan-active"><input type="checkbox" class="plan-active" ${p.is_active === false ? '' : 'checked'} /> <span>Active</span></label>
+            <button type="button" class="icon-btn delete-btn" title="Remove this plan" onclick="removePlanRow(this)"><i class="fas fa-trash"></i></button>
+        </div>
+        <div class="crm-plan-row-fields">
+            <label>Down payment (PKR)<input type="number" class="plan-down" min="0" step="0.01" value="${p.down_payment === undefined || p.down_payment === null ? '' : p.down_payment}" /></label>
+            <label>Monthly (PKR)<input type="number" class="plan-monthly" min="0" step="0.01" value="${p.monthly_installment === undefined || p.monthly_installment === null ? '' : p.monthly_installment}" /></label>
+            <label>Months<input type="number" class="plan-months" min="0" step="1" value="${p.total_months === undefined || p.total_months === null ? '' : p.total_months}" /></label>
+            <label>Total cost (PKR)<input type="number" class="plan-total" min="0" step="0.01" value="${p.total_cost === undefined || p.total_cost === null ? '' : p.total_cost}" /></label>
+        </div>
+        <p class="crm-plan-calc"></p>
+    `;
+    wrap.appendChild(row);
+    const recalc = () => {
+        const down = Number(row.querySelector('.plan-down').value) || 0;
+        const monthly = Number(row.querySelector('.plan-monthly').value) || 0;
+        const months = Number(row.querySelector('.plan-months').value) || 0;
+        const totalField = row.querySelector('.plan-total');
+        const calc = row.querySelector('.crm-plan-calc');
+        if (!totalField.value && (down || monthly || months)) {
+            totalField.value = Math.round((down + monthly * months) * 100) / 100;
+        }
+        const total = Number(totalField.value) || 0;
+        calc.textContent = months > 0
+            ? `${crmMoney(down)} down + ${crmMoney(monthly)} × ${months} months = ${crmMoney(total)}`
+            : (total ? `One-time total ${crmMoney(total)}` : 'Fill the fields to see the breakdown');
+    };
+    row.querySelectorAll('input').forEach(input => input.addEventListener('input', recalc));
+    recalc();
+};
+
+window.removePlanRow = function (button) {
+    const row = button.closest('.crm-plan-row');
+    if (row) row.remove();
+};
+
+function renderPlanRows(plans) {
+    const wrap = document.getElementById('servicePlanRows');
+    if (!wrap) return;
+    wrap.innerHTML = '';
+    (plans || []).forEach(plan => window.addPlanRow(plan));
+}
+
+function collectPlanRows() {
+    const rows = [];
+    document.querySelectorAll('#servicePlanRows .crm-plan-row').forEach(row => {
+        const name = row.querySelector('.plan-name').value.trim();
+        const down = Number(row.querySelector('.plan-down').value) || 0;
+        const monthly = Number(row.querySelector('.plan-monthly').value) || 0;
+        const months = Math.max(0, Math.round(Number(row.querySelector('.plan-months').value) || 0));
+        const rawTotal = row.querySelector('.plan-total').value;
+        const total = rawTotal === '' ? (down + monthly * months) : Number(rawTotal);
+        if (!name) return; // an unnamed row is treated as "not filled in"
+        rows.push({
+            id: row.getAttribute('data-plan-id') || null,
+            plan_name: name,
+            down_payment: down,
+            monthly_installment: monthly,
+            total_months: months,
+            total_cost: isFinite(total) ? total : (down + monthly * months),
+            is_active: row.querySelector('.plan-active').checked
+        });
+    });
+    return rows;
+}
+
+// Deletes plans the admin removed, updates the ones that stayed and inserts the
+// new ones. Runs with the admin's own token, so the RLS policy on
+// public.service_plans decides whether the write happens.
+async function saveServicePlans(serviceId, rows) {
+    const { data: existing, error: readError } = await window.supabaseClient
+        .from('service_plans').select('id').eq('service_id', serviceId);
+    if (readError) throw new Error(planErrorMessage(readError));
+
+    const keepIds = rows.map(row => row.id).filter(Boolean);
+    const toDelete = (existing || []).map(plan => plan.id).filter(id => keepIds.indexOf(id) === -1);
+    if (toDelete.length) {
+        const { error } = await window.supabaseClient.from('service_plans').delete().in('id', toDelete);
+        if (error) throw new Error(planErrorMessage(error));
+    }
+
+    for (let index = 0; index < rows.length; index += 1) {
+        const row = rows[index];
+        const payload = {
+            service_id: serviceId,
+            plan_name: row.plan_name,
+            down_payment: row.down_payment,
+            monthly_installment: row.monthly_installment,
+            total_months: row.total_months,
+            total_cost: row.total_cost,
+            is_active: row.is_active,
+            sort_order: index
+        };
+        const query = row.id
+            ? window.supabaseClient.from('service_plans').update(payload).eq('id', row.id)
+            : window.supabaseClient.from('service_plans').insert([payload]);
+        const { error } = await query;
+        if (error) throw new Error(planErrorMessage(error));
+    }
+}
+
+/* ============================================================
    CRM — MANAGE SERVICES & MANAGE OFFERS (phase 1)
    Tables: public.offers / public.services
    SQL:    supabase/migrations/20261210_crm_services_offers_orders.sql
@@ -1690,6 +1878,7 @@ window.deleteAdminService = async function (id) {
 const CRM_MIGRATION_FILE = 'supabase/migrations/20261210_crm_services_offers_orders.sql';
 let crmOffersCache = [];
 let crmServicesCache = [];
+let crmPlansCache = [];
 
 function escapeAdminHtml(value) {
     return String(value === null || value === undefined ? '' : value)
@@ -1867,12 +2056,27 @@ async function loadAdminInquiries() {
     crmInquiryProfiles = profileById;
     crmInquiryServices = serviceById;
 
+    // Installment plan names for the "Plan" column (public.service_plans).
+    const planIds = [...new Set(crmInquiriesCache.map(i => i.plan_id).filter(Boolean))];
+    const missingPlanIds = planIds.filter(id => !(crmPlansCache || []).some(p => p.id === id));
+    if (missingPlanIds.length) {
+        const { data: planRows, error: planError } = await window.supabaseClient
+            .from('service_plans')
+            .select('id, plan_name, total_months, monthly_installment, total_cost')
+            .in('id', missingPlanIds);
+        if (planError) console.warn('Inquiry plan lookup failed:', planError.message);
+        if (planRows && planRows.length) crmPlansCache = (crmPlansCache || []).concat(planRows);
+    }
+    const planById = {};
+    (crmPlansCache || []).forEach(p => { planById[p.id] = p; });
+
     wrap.innerHTML = `
         <table class="admin-table">
             <thead>
                 <tr>
                     <th>Client</th>
                     <th>Service</th>
+                    <th>Plan</th>
                     <th>Message</th>
                     <th>Date</th>
                     <th>Status</th>
@@ -1883,6 +2087,14 @@ async function loadAdminInquiries() {
                 ${crmInquiriesCache.map(item => {
                     const profile = item.user_id ? profileById[item.user_id] : null;
                     const service = item.service_id ? serviceById[item.service_id] : null;
+                    const settingPlan = item.plan_id ? planById[item.plan_id] : null;
+                    const planCell = item.plan_id
+                        ? (settingPlan
+                            ? `<span class="cell-title">${escapeAdminHtml(settingPlan.plan_name || 'Plan')}</span><br><span class="cell-muted">${settingPlan.total_months > 0
+                                ? `${crmMoney(settingPlan.monthly_installment)} × ${settingPlan.total_months} mo`
+                                : crmMoney(settingPlan.total_cost)}</span>`
+                            : '<span class="cell-muted">Deleted plan</span>')
+                        : '<span class="cell-muted">One-time</span>';
                     const status = String(item.status || 'pending').toLowerCase();
                     const id = escapeAdminHtml(item.id);
                     // Legacy contact-form rows have no user_id: fall back to the
@@ -1900,6 +2112,7 @@ async function loadAdminInquiries() {
                             <span class="cell-muted">${escapeAdminHtml(clientEmail)}</span>
                         </td>
                         <td class="cell-muted">${escapeAdminHtml(serviceName)}</td>
+                        <td>${planCell}</td>
                         <td><span class="cell-message">${escapeAdminHtml(item.message || '—')}</span></td>
                         <td class="cell-muted">${crmDate(item.created_at)}</td>
                         <td>${crmInquiryStatusPill(status)}</td>
@@ -2786,3 +2999,274 @@ window.openSlipForOrder = async function (orderId) {
 };
 
 console.log('✅ CRM phase 3 (orders, revenue, slips) loaded.');
+
+/* ============================================================
+   ADMIN NOTIFICATIONS — fixed rail, blinking bell, ticker, voice
+   ------------------------------------------------------------
+   public.notify_events is written by database triggers
+   (notify_on_inquiry / notify_on_order / notify_on_profile), so the
+   dashboard does not need to trust the browser to report an event.
+   This module only reads that table:
+
+     • red badge with the unread count + blinking bell
+     • scrolling "LIVE" ticker with the latest events
+     • window.speechSynthesis announcement for events that arrive while
+       the dashboard is open (never for the backlog on first load)
+   SQL: supabase/migrations/20261214_service_plans_admin_notifications.sql
+   ============================================================ */
+
+const NOTIFY_POLL_MS = 20000;
+const NOTIFY_VOICE_KEY = 'nexify_admin_voice_alerts';
+
+let adminNotifyRows = [];
+let adminNotifyLastId = null;
+let adminNotifyTimer = null;
+let adminNotifyVoice = true;
+let adminNotifyEverAnnounced = false;
+
+try {
+    const storedVoice = localStorage.getItem(NOTIFY_VOICE_KEY);
+    if (storedVoice === 'off') adminNotifyVoice = false;
+} catch (e) { /* private mode */ }
+
+function notifyEventIcon(type) {
+    switch (String(type || '')) {
+        case 'new_inquiry': return 'fa-paper-plane';
+        case 'new_order': return 'fa-box-open';
+        case 'new_client': return 'fa-user-plus';
+        case 'new_employee': return 'fa-user-tie';
+        default: return 'fa-bell';
+    }
+}
+
+function notifyRelativeTime(value) {
+    if (!value) return '';
+    const then = new Date(value).getTime();
+    if (!isFinite(then)) return '';
+    const diff = Math.max(0, Date.now() - then);
+    const minutes = Math.floor(diff / 60000);
+    if (minutes < 1) return 'just now';
+    if (minutes < 60) return minutes + ' min ago';
+    const hours = Math.floor(minutes / 60);
+    if (hours < 24) return hours + ' h ago';
+    return Math.floor(hours / 24) + ' d ago';
+}
+
+async function fetchAdminNotifications() {
+    const { data, error } = await window.supabaseClient
+        .from('notify_events')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(30);
+    return { data: data || [], error };
+}
+
+async function loadAdminNotifications(options) {
+    const opts = options || {};
+    const list = document.getElementById('adminNotifyList');
+    if (!window.supabaseClient) return;
+
+    const { data, error } = await fetchAdminNotifications();
+    if (error) {
+        console.warn('notify_events read failed:', error.message);
+        if (list && opts.showErrors) {
+            list.innerHTML = `<p class="admin-table-empty admin-table-error">${escapeAdminHtml(error.message || 'Could not load notifications.')}<br><small>Run ${escapeAdminHtml(PLAN_MIGRATION_FILE)} in the Supabase SQL Editor.</small></p>`;
+        }
+        return;
+    }
+
+    adminNotifyRows = data;
+    renderAdminBell();
+    renderAdminNotifyList();
+    renderAdminTicker();
+    if (opts.announce !== false) announceNewNotifications();
+}
+
+function renderAdminBell() {
+    const unread = adminNotifyRows.filter(row => !row.is_read).length;
+    const badge = document.getElementById('adminBellBadge');
+    const bell = document.getElementById('adminBellBtn');
+    if (badge) {
+        badge.textContent = unread > 99 ? '99+' : String(unread);
+        badge.hidden = unread === 0;
+    }
+    if (bell) {
+        bell.classList.toggle('has-unread', unread > 0);
+        bell.setAttribute('title', unread > 0 ? unread + ' unread notification(s)' : 'Notifications');
+    }
+    document.title = unread > 0
+        ? '(' + unread + ') Nexify Nova — Admin'
+        : document.title.replace(/^\(\d+\+?\)\s*/, '');
+}
+
+function renderAdminNotifyList() {
+    const list = document.getElementById('adminNotifyList');
+    if (!list) return;
+    if (!adminNotifyRows.length) {
+        list.innerHTML = '<p class="admin-table-empty">Nothing yet. New inquiries, orders and sign-ups appear here automatically.</p>';
+        return;
+    }
+    list.innerHTML = adminNotifyRows.map(row => `
+        <button type="button" class="admin-notify-item${row.is_read ? '' : ' unread'}" onclick="markAdminNotificationRead('${escapeAdminHtml(row.id)}')">
+            <span class="admin-notify-icon"><i class="fas ${notifyEventIcon(row.event_type)}"></i></span>
+            <span class="admin-notify-body">
+                <strong>${escapeAdminHtml(row.title || 'Event')}</strong>
+                <small>${escapeAdminHtml(row.body || '')}</small>
+                <em>${escapeAdminHtml(notifyRelativeTime(row.created_at))}</em>
+            </span>
+        </button>
+    `).join('') + `
+        <div class="admin-notify-foot">
+            <button type="button" class="btn btn-outline btn-sm" onclick="toggleNotifyVoice()" id="adminNotifyVoiceBtn">
+                <i class="fas ${adminNotifyVoice ? 'fa-volume-high' : 'fa-volume-xmark'}"></i>
+                Voice alerts ${adminNotifyVoice ? 'on' : 'off'}
+            </button>
+        </div>`;
+}
+
+// Speaks only events that arrived after the dashboard was opened, so opening
+// the panel never reads the whole backlog out loud.
+function announceNewNotifications() {
+    const newest = adminNotifyRows.length ? adminNotifyRows[0] : null;
+    if (!newest) return;
+
+    if (!adminNotifyLastId) {
+        adminNotifyLastId = newest.id;
+        return;
+    }
+    if (newest.id === adminNotifyLastId) return;
+
+    const fresh = [];
+    for (const row of adminNotifyRows) {
+        if (row.id === adminNotifyLastId) break;
+        if (!row.is_read) fresh.push(row);
+    }
+    adminNotifyLastId = newest.id;
+
+    if (!fresh.length || !adminNotifyVoice) return;
+    if (!('speechSynthesis' in window)) return;
+    // Browsers require a user gesture before speech is allowed.
+    if (!adminNotifyEverAnnounced && !document.body.dataset.adminInteracted) return;
+
+    const text = fresh.length === 1
+        ? fresh[0].title + '. ' + (fresh[0].body || '')
+        : fresh.length + ' new notifications. ' + fresh[0].title + '.';
+    try {
+        const utterance = new SpeechSynthesisUtterance(text.slice(0, 220));
+        utterance.lang = 'en-GB';
+        utterance.rate = 0.98;
+        window.speechSynthesis.speak(utterance);
+        adminNotifyEverAnnounced = true;
+    } catch (err) {
+        console.warn('Voice announcement failed:', err && err.message);
+    }
+}
+
+window.toggleNotifyVoice = function () {
+    adminNotifyVoice = !adminNotifyVoice;
+    try { localStorage.setItem(NOTIFY_VOICE_KEY, adminNotifyVoice ? 'on' : 'off'); } catch (e) { /* ignore */ }
+    if (!adminNotifyVoice && 'speechSynthesis' in window) {
+        try { window.speechSynthesis.cancel(); } catch (e) { /* ignore */ }
+    }
+    renderAdminNotifyList();
+};
+
+/* ---------- TICKER ---------- */
+function renderAdminTicker() {
+    const ticker = document.getElementById('adminTicker');
+    const track = document.getElementById('adminTickerTrack');
+    if (!ticker || !track) return;
+
+    adminTickerItems = adminNotifyRows.slice(0, 10).map(row =>
+        '• ' + (row.title || 'Event') + (row.body ? ' — ' + row.body : ''));
+    if (!adminTickerItems.length) {
+        ticker.hidden = true;
+        if (adminTickerTimer) { clearInterval(adminTickerTimer); adminTickerTimer = null; }
+        return;
+    }
+    ticker.hidden = false;
+    adminTickerIndex = 0;
+    showTickerItem(track);
+    if (adminTickerTimer) clearInterval(adminTickerTimer);
+    adminTickerTimer = setInterval(() => showTickerItem(track), 5000);
+}
+
+function showTickerItem(track) {
+    if (!track || !adminTickerItems.length) return;
+    const text = adminTickerItems[adminTickerIndex % adminTickerItems.length];
+    adminTickerIndex += 1;
+    track.textContent = text;
+    track.classList.remove('ticker-in');
+    // Force a reflow so the slide-in animation replays for every item.
+    void track.offsetWidth;
+    track.classList.add('ticker-in');
+}
+
+/* ---------- PANEL + READ STATE ---------- */
+window.toggleAdminNotifications = function (force) {
+    const panel = document.getElementById('adminNotifyPanel');
+    if (!panel) return;
+    const shouldOpen = typeof force === 'boolean' ? force : panel.hidden;
+    panel.hidden = !shouldOpen;
+    if (shouldOpen) {
+        loadAdminNotifications({ showErrors: true, announce: false });
+    }
+};
+
+window.markAdminNotificationRead = async function (id) {
+    if (!id) return;
+    const row = adminNotifyRows.find(item => String(item.id) === String(id));
+    if (row && row.is_read) return;
+    const { error } = await window.supabaseClient
+        .from('notify_events').update({ is_read: true }).eq('id', id);
+    if (error) { console.warn('Could not mark the notification as read:', error.message); return; }
+    adminNotifyRows = adminNotifyRows.map(item =>
+        String(item.id) === String(id) ? Object.assign({}, item, { is_read: true }) : item);
+    renderAdminBell();
+    renderAdminNotifyList();
+};
+
+window.markAllNotificationsRead = async function () {
+    const unreadIds = adminNotifyRows.filter(row => !row.is_read).map(row => row.id);
+    if (!unreadIds.length) return;
+    const { error } = await window.supabaseClient
+        .from('notify_events').update({ is_read: true }).in('id', unreadIds);
+    if (error) { alert('Could not mark the notifications as read: ' + error.message); return; }
+    adminNotifyRows = adminNotifyRows.map(row => Object.assign({}, row, { is_read: true }));
+    renderAdminBell();
+    renderAdminNotifyList();
+};
+
+/* ---------- POLLING ---------- */
+function startAdminNotifications() {
+    if (adminNotifyTimer) return;
+    loadAdminNotifications({ announce: false });
+    adminNotifyTimer = setInterval(() => loadAdminNotifications(), NOTIFY_POLL_MS);
+}
+
+function stopAdminNotifications() {
+    if (adminNotifyTimer) { clearInterval(adminNotifyTimer); adminNotifyTimer = null; }
+    if (adminTickerTimer) { clearInterval(adminTickerTimer); adminTickerTimer = null; }
+    if ('speechSynthesis' in window) {
+        try { window.speechSynthesis.cancel(); } catch (e) { /* ignore */ }
+    }
+    adminNotifyLastId = null;
+}
+
+// The rail shortcuts reuse switchTab(), so the tab buttons stay in sync.
+window.adminRailJump = function (tab) {
+    if (typeof window.switchTab === 'function') window.switchTab(tab);
+    const content = document.querySelector('#adminPage .modal-page-content');
+    if (content && content.scrollIntoView) content.scrollIntoView({ behavior: 'smooth', block: 'start' });
+};
+
+// Speech is only allowed after a real interaction, so the first click/keypress
+// inside the dashboard unlocks the voice announcements.
+document.addEventListener('click', function () {
+    if (document.getElementById('adminPage')) document.body.dataset.adminInteracted = '1';
+}, true);
+document.addEventListener('keydown', function () {
+    if (document.getElementById('adminPage')) document.body.dataset.adminInteracted = '1';
+}, true);
+
+

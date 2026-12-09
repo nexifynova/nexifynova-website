@@ -430,6 +430,18 @@ if(regForm) {
             });
             if (error) { alert('Registration error: ' + error.message); return; }
 
+            // Admin notification (email now, in-app bell through the
+            // notify_on_profile trigger). Fire-and-forget.
+            notifyAdminByEmail({
+                type: 'New Client Signup',
+                name: name,
+                email: email,
+                phone: '',
+                city: '',
+                business: '',
+                biz_type: ''
+            });
+
             // With "Confirm email" enabled (Supabase -> Authentication -> Sign In /
             // Providers -> Email) signUp() returns the user but NO session: the
             // account cannot be used until the link in the inbox is clicked.
@@ -1508,6 +1520,7 @@ window.addEventListener('popstate', checkAdminHash);
    ============================================================ */
 
 const INQUIRIES_MIGRATION_FILE = 'supabase/migrations/20261211_inquiries_client_orders.sql';
+const SERVICE_PLANS_MIGRATION_FILE = 'supabase/migrations/20261214_service_plans_admin_notifications.sql';
 const INQUIRY_STATUS_LABELS = {
     pending: 'Pending',
     in_discussion: 'In Discussion',
@@ -1523,6 +1536,11 @@ const INQUIRY_STATUS_ICONS = {
 
 let clientServicesCache = [];
 let clientOffersCache = [];
+// Installment plans per service (public.service_plans, active rows only).
+let clientPlansCache = [];
+let clientPlansByService = {};
+// What the open inquiry / offer modal is currently showing.
+let activeServiceContext = null;
 
 function escapeClientHtml(value) {
     return String(value === null || value === undefined ? '' : value)
@@ -1537,6 +1555,85 @@ function clientMoney(value) {
     const num = Number(value);
     if (!isFinite(num)) return 'On request';
     return 'PKR ' + num.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+}
+
+/* ---------- SMART DISCOUNT PRICING ----------
+   An offer only stores free text ("20% OFF for the first 5 clients"), so the
+   percentage is read out of it. Text without a "%" (e.g. "Free hosting") is
+   treated as a label only — showing a "discounted" price that was never
+   discounted would be wrong, so the plain price is kept in that case. */
+function parseOfferPercent(text) {
+    if (!text) return 0;
+    const match = String(text).match(/(\d{1,3}(?:\.\d+)?)\s*%/);
+    if (!match) return 0;
+    const percent = Number(match[1]);
+    return isFinite(percent) && percent > 0 && percent < 100 ? percent : 0;
+}
+
+function clientPricing(service, offer) {
+    const base = Number(service && service.base_price);
+    const hasBase = isFinite(base) && base > 0;
+    const active = !!offer && offer.is_active !== false;
+    const percent = active ? parseOfferPercent(offer.discount_text || offer.title || '') : 0;
+    const discounted = (hasBase && percent)
+        ? Math.round(base * (1 - percent / 100) * 100) / 100
+        : base;
+    const saving = hasBase ? Math.max(0, Math.round((base - discounted) * 100) / 100) : 0;
+    return {
+        base: hasBase ? base : 0,
+        hasBase,
+        percent,
+        discounted: hasBase ? discounted : 0,
+        saving,
+        hasDiscount: hasBase && percent > 0 && saving > 0
+    };
+}
+
+// A plan stores down payment, monthly installment, months and total cost. When
+// the admin ticked "discount applies to all plans", the linked offer's
+// percentage is taken off every plan as well.
+function clientPlanPrice(plan, pricing, applyToPlans) {
+    const down = Number(plan && plan.down_payment) || 0;
+    const monthly = Number(plan && plan.monthly_installment) || 0;
+    const months = Math.max(0, Math.round(Number(plan && plan.total_months) || 0));
+    const storedTotal = Number(plan && plan.total_cost) || (down + monthly * months);
+    const factor = (applyToPlans && pricing && pricing.percent) ? (1 - pricing.percent / 100) : 1;
+    const total = Math.round(storedTotal * factor * 100) / 100;
+    const downNow = Math.round(down * factor * 100) / 100;
+    const monthlyNow = months > 0
+        ? Math.round(((total - downNow) / months) * 100) / 100
+        : Math.round(monthly * factor * 100) / 100;
+    return {
+        down: downNow,
+        monthly: monthlyNow,
+        months,
+        total,
+        storedTotal,
+        discounted: factor < 1,
+        isOneTime: months <= 0
+    };
+}
+
+function offerPercentLabel(percent) {
+    if (!percent) return '';
+    return (Math.round(percent * 100) / 100) + '% OFF';
+}
+
+// Fire-and-forget admin email. The server endpoint (api/send-email.js) owns the
+// Resend key; a failure here must never block the client's own action.
+function notifyAdminByEmail(payload) {
+    try {
+        fetch('/api/send-email', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+            keepalive: true
+        }).catch(function (err) {
+            console.warn('Admin notification email skipped:', err && err.message);
+        });
+    } catch (err) {
+        console.warn('Admin notification email skipped:', err && err.message);
+    }
 }
 
 function clientDate(value) {
@@ -1570,18 +1667,32 @@ async function loadClientServices() {
     if (!grid) return;
     grid.innerHTML = '<p class="admin-table-empty">Loading services…</p>';
 
-    const [servicesRes, offersRes] = await Promise.all([
+    const [servicesRes, offersRes, plansRes] = await Promise.all([
         window.supabaseClient.from('services').select('*').eq('is_active', true).order('created_at', { ascending: false }),
-        window.supabaseClient.from('offers').select('*')
+        window.supabaseClient.from('offers').select('*'),
+        // A missing service_plans table must not hide the service list: the
+        // caller only needs the error, the grid falls back to base prices.
+        window.supabaseClient.from('service_plans').select('*').eq('is_active', true).order('sort_order', { ascending: true })
     ]);
 
     if (servicesRes.error) {
-        grid.innerHTML = `<p class="admin-table-empty admin-table-error">${escapeClientHtml(servicesRes.error.message || 'Could not load services.')}<br><small>If the tables do not exist yet, run ${escapeClientHtml(INQUIRIES_MIGRATION_FILE)} in the Supabase SQL Editor.</small></p>`;
+        grid.innerHTML = `<p class="admin-table-empty admin-table-error">${escapeClientHtml(servicesRes.error.message || 'Could not load services.')}<br><small>If the tables do not exist yet, run ${escapeClientHtml(SERVICE_PLANS_MIGRATION_FILE)} in the Supabase SQL Editor.</small></p>`;
         return;
     }
 
     clientServicesCache = servicesRes.data || [];
     clientOffersCache = offersRes.data || [];
+
+    if (plansRes && plansRes.error) {
+        console.warn('service_plans could not be read:', plansRes.error.message);
+    }
+    clientPlansCache = (plansRes && !plansRes.error && plansRes.data) ? plansRes.data : [];
+    clientPlansByService = {};
+    clientPlansCache.forEach(plan => {
+        if (!plan || !plan.service_id) return;
+        if (!clientPlansByService[plan.service_id]) clientPlansByService[plan.service_id] = [];
+        clientPlansByService[plan.service_id].push(plan);
+    });
 
     if (!clientServicesCache.length) {
         grid.innerHTML = '<p class="admin-table-empty">No services are available right now. Please check back soon or contact us directly.</p>';
@@ -1593,19 +1704,54 @@ async function loadClientServices() {
 
     grid.innerHTML = clientServicesCache.map(service => {
         const offer = service.offer_id ? offerById[service.offer_id] : null;
+        const pricing = clientPricing(service, offer);
+        const plans = clientPlansByService[service.id] || [];
+        const badgeText = offer ? (offer.discount_text || offer.title || 'Special offer') : '';
+
         const badge = offer
-            ? `<span class="offer-badge"><i class="fas fa-tag"></i> ${escapeClientHtml(offer.discount_text || offer.title || 'Special offer')}</span>`
+            ? `<span class="offer-badge"><i class="fas fa-tag"></i> ${escapeClientHtml(badgeText)}</span>`
             : '';
+
+        // Original price struck through, discounted price in gold + "Save X%".
+        const priceRow = pricing.hasDiscount
+            ? `<div class="service-price-row">
+                    <span class="service-price-label">Starting from</span>
+                    <span class="service-price-old"><del>${clientMoney(pricing.base)}</del></span>
+                    <span class="service-price">${clientMoney(pricing.discounted)}</span>
+                    <span class="service-save-badge">Save ${escapeClientHtml(offerPercentLabel(pricing.percent))}</span>
+               </div>
+               <p class="service-save-note">You save ${clientMoney(pricing.saving)} on the one-time price.</p>`
+            : `<div class="service-price-row">
+                    <span class="service-price-label">Starting from</span>
+                    <span class="service-price">${clientMoney(pricing.base)}</span>
+               </div>`;
+
+        // Cheapest monthly installment, so a client sees the entry point first.
+        let installmentNote = '';
+        if (plans.length) {
+            const monthlyOptions = plans
+                .map(plan => clientPlanPrice(plan, pricing, service.discount_applies_to_all_plans === true))
+                .filter(plan => plan.months > 0 && plan.monthly > 0)
+                .map(plan => plan.monthly);
+            const cheapest = monthlyOptions.length ? Math.min.apply(null, monthlyOptions) : 0;
+            installmentNote = `<p class="service-installment-note"><i class="fas fa-calendar-alt"></i> `
+                + (cheapest > 0
+                    ? `Installments from <strong>${clientMoney(cheapest)}/month</strong> · `
+                    : '')
+                + `${plans.length} plan${plans.length === 1 ? '' : 's'} available</p>`;
+        }
+
         return `
             <div class="client-service-card">
                 ${badge}
                 <h3>${escapeClientHtml(service.name || 'Service')}</h3>
                 <p class="service-desc">${escapeClientHtml(service.description || 'Contact us for the full scope of this service.')}</p>
-                <div class="service-price-row">
-                    <span class="service-price-label">Starting from</span>
-                    <span class="service-price">${clientMoney(service.base_price)}</span>
+                ${priceRow}
+                ${installmentNote}
+                <div class="service-card-actions">
+                    <button type="button" class="btn btn-outline" onclick="openServiceOffer('${escapeClientHtml(service.id)}')"><i class="fas fa-tags"></i> View Offer Details</button>
+                    <button type="button" class="btn btn-primary" onclick="openInquiryForm('${escapeClientHtml(service.id)}')"><i class="fas fa-paper-plane"></i> Inquire / Order Now</button>
                 </div>
-                <button type="button" class="btn btn-primary" onclick="openInquiryForm('${escapeClientHtml(service.id)}')"><i class="fas fa-paper-plane"></i> Inquire / Order Now</button>
             </div>`;
     }).join('');
 }
@@ -1668,23 +1814,44 @@ window.openClientServices = async function () {
     await Promise.all([loadClientServices(), loadClientInquiries(), loadClientOrders()]);
 };
 
-window.openInquiryForm = function (serviceId) {
+// Everything the pricing UI needs for one service, in one place.
+function serviceContext(serviceId) {
     const service = (clientServicesCache || []).find(s => s.id === serviceId);
-    if (!service) {
+    if (!service) return null;
+    const offer = service.offer_id ? (clientOffersCache || []).find(o => o.id === service.offer_id) : null;
+    const pricing = clientPricing(service, offer);
+    const applyToPlans = service.discount_applies_to_all_plans === true;
+    const plans = (clientPlansByService[service.id] || []).map(plan => ({
+        plan: plan,
+        price: clientPlanPrice(plan, pricing, applyToPlans)
+    }));
+    return { service: service, offer: offer, pricing: pricing, plans: plans, applyToPlans: applyToPlans };
+}
+
+/* ---------- INQUIRY MODAL ---------- */
+window.openInquiryForm = function (serviceId, planId) {
+    const ctx = serviceContext(serviceId);
+    if (!ctx) {
         alert('That service is no longer available. Please refresh the list.');
         return;
     }
+    activeServiceContext = ctx;
 
     let offerText = 'No offer attached';
-    if (service.offer_id) {
-        const offer = (clientOffersCache || []).find(o => o.id === service.offer_id);
-        if (offer) offerText = offer.discount_text || offer.title || 'Special offer';
+    if (ctx.offer) {
+        offerText = ctx.offer.discount_text || ctx.offer.title || 'Special offer';
+        if (ctx.pricing.hasDiscount) offerText += ' · ' + offerPercentLabel(ctx.pricing.percent);
     }
 
-    document.getElementById('inquiryServiceId').value = service.id;
-    document.getElementById('inquiryServiceName').value = service.name || 'Service';
-    document.getElementById('inquiryServicePrice').value = clientMoney(service.base_price);
+    document.getElementById('inquiryServiceId').value = ctx.service.id;
+    document.getElementById('inquiryServiceName').value = ctx.service.name || 'Service';
+    document.getElementById('inquiryServicePrice').value = ctx.pricing.hasDiscount
+        ? clientMoney(ctx.pricing.discounted) + ' (was ' + clientMoney(ctx.pricing.base) + ')'
+        : clientMoney(ctx.pricing.base);
     document.getElementById('inquiryServiceOffer').value = offerText;
+
+    renderInquiryPlans(planId || '');
+    updateInquiryPlanSummary();
 
     const messageField = document.getElementById('inquiryMessage');
     if (messageField) messageField.value = '';
@@ -1696,6 +1863,159 @@ window.openInquiryForm = function (serviceId) {
     if (messageField) setTimeout(() => { try { messageField.focus(); } catch (e) { /* ignore */ } }, 250);
 };
 
+// Fills the plan dropdown inside the inquiry modal.
+function renderInquiryPlans(selectedPlanId) {
+    const select = document.getElementById('inquiryPlanSelect');
+    if (!select) return;
+    const ctx = activeServiceContext;
+    if (!ctx || !ctx.plans.length) {
+        select.innerHTML = '<option value="">One-time payment</option>';
+        select.value = '';
+        select.disabled = true;
+        return;
+    }
+    select.disabled = false;
+    select.innerHTML = '<option value="">One-time payment (full price)</option>' + ctx.plans.map(entry => {
+        const price = entry.price;
+        const label = price.months > 0
+            ? `${entry.plan.plan_name || 'Plan'} — ${clientMoney(price.down)} down + ${clientMoney(price.monthly)}/month × ${price.months}`
+            : `${entry.plan.plan_name || 'Plan'} — ${clientMoney(price.total)}`;
+        return `<option value="${escapeClientHtml(entry.plan.id)}">${escapeClientHtml(label)}</option>`;
+    }).join('');
+    select.value = (selectedPlanId && ctx.plans.some(entry => entry.plan.id === selectedPlanId))
+        ? selectedPlanId
+        : '';
+}
+
+// Money breakdown under the plan dropdown. Re-rendered on every change.
+window.updateInquiryPlanSummary = function () {
+    const ctx = activeServiceContext;
+    const summary = document.getElementById('inquiryPlanSummary');
+    if (!ctx || !summary) return;
+    const select = document.getElementById('inquiryPlanSelect');
+    const planId = select ? select.value : '';
+    const pricing = ctx.pricing;
+
+    let html = pricing.hasDiscount
+        ? `<div class="inquiry-price-line"><span>Discounted price</span><span><del>${clientMoney(pricing.base)}</del> <strong>${clientMoney(pricing.discounted)}</strong></span></div>`
+          + `<div class="inquiry-price-save"><i class="fas fa-tag"></i> ${escapeClientHtml(offerPercentLabel(pricing.percent))} applied — you save ${clientMoney(pricing.saving)}</div>`
+        : `<div class="inquiry-price-line"><span>Price</span><span><strong>${clientMoney(pricing.base)}</strong></span></div>`;
+
+    if (planId) {
+        const entry = ctx.plans.find(item => item.plan.id === planId);
+        if (entry) {
+            const price = entry.price;
+            html += `<div class="inquiry-plan-breakdown">
+                <div class="inquiry-plan-title">${escapeClientHtml(entry.plan.plan_name || 'Installment plan')}${price.discounted ? ` <span class="plan-discount-tag">${escapeClientHtml(offerPercentLabel(pricing.percent))}</span>` : ''}</div>
+                <div class="inquiry-price-line"><span>Down payment</span><span>${clientMoney(price.down)}</span></div>
+                ${price.months > 0
+                    ? `<div class="inquiry-price-line"><span>Monthly installment</span><span>${clientMoney(price.monthly)} × ${price.months} months</span></div>`
+                    : ''}
+                <div class="inquiry-price-line inquiry-total"><span>Total cost</span><span>${clientMoney(price.total)}</span></div>
+            </div>`;
+        }
+    }
+    summary.innerHTML = html;
+};
+
+/* ---------- FULL-SCREEN OFFER PAGE ----------
+   A dark + gold page that shows the strike-through original price, the
+   oversized discounted price and every installment plan, then hands the
+   selected plan over to the inquiry modal. */
+let offerSelectedPlanId = '';
+
+window.openServiceOffer = function (serviceId) {
+    const ctx = serviceContext(serviceId);
+    const body = document.getElementById('offerPageBody');
+    if (!ctx || !body) {
+        alert('That service is no longer available. Please refresh the list.');
+        return;
+    }
+    activeServiceContext = ctx;
+    offerSelectedPlanId = '';
+    body.innerHTML = renderOfferPageHtml(ctx);
+    openPageModal('offerPage');
+};
+
+function renderOfferPageHtml(ctx) {
+    const pricing = ctx.pricing;
+    const service = ctx.service;
+    const badgeText = ctx.offer
+        ? (ctx.offer.title || ctx.offer.discount_text || 'Limited Time Offer')
+        : 'Transparent Pricing';
+
+    const planCards = ctx.plans.length
+        ? ctx.plans.map(entry => {
+            const price = entry.price;
+            return `<button type="button" class="offer-plan-card" data-plan-id="${escapeClientHtml(entry.plan.id)}" aria-pressed="false" onclick="selectOfferCard(this, '${escapeClientHtml(entry.plan.id)}')">
+                <span class="offer-plan-name">${escapeClientHtml(entry.plan.plan_name || 'Installment plan')}</span>
+                ${price.discounted ? `<span class="plan-discount-tag">${escapeClientHtml(offerPercentLabel(pricing.percent))} applied</span>` : ''}
+                <span class="offer-plan-down">Down payment <strong>${clientMoney(price.down)}</strong></span>
+                ${price.months > 0
+                    ? `<span class="offer-plan-monthly"><strong>${clientMoney(price.monthly)}</strong><small>/month × ${price.months}</small></span>`
+                    : ''}
+                <span class="offer-plan-total">Total ${clientMoney(price.total)}</span>
+            </button>`;
+        }).join('')
+        : '<p class="offer-empty-plans">Installment plans are available on request — send an inquiry and the team will tailor one for you.</p>';
+
+    return `
+        <div class="offer-hero">
+            <span class="offer-hero-badge"><i class="fas fa-bolt"></i> ${escapeClientHtml(badgeText)}</span>
+            <h1 class="offer-hero-title">${escapeClientHtml(service.name || 'Service')}</h1>
+            <p class="offer-hero-sub">${escapeClientHtml(service.description || 'A complete, production-ready solution built around your business.')}</p>
+        </div>
+
+        <div class="offer-price-block">
+            ${pricing.hasDiscount
+                ? `<div class="offer-price-old"><del>${clientMoney(pricing.base)}</del></div>
+                   <div class="offer-price-new">${clientMoney(pricing.discounted)}</div>
+                   <div class="offer-save">You save ${clientMoney(pricing.saving)} <span>(${escapeClientHtml(offerPercentLabel(pricing.percent))})</span></div>`
+                : `<div class="offer-price-new">${clientMoney(pricing.base)}</div>
+                   <div class="offer-save">One-time payment · no hidden charges</div>`}
+            ${ctx.offer && ctx.offer.discount_text ? `<p class="offer-terms"><i class="fas fa-circle-info"></i> ${escapeClientHtml(ctx.offer.discount_text)}</p>` : ''}
+        </div>
+
+        <div class="offer-plans">
+            <h2 class="offer-section-title">Choose how you want to pay</h2>
+            <div class="offer-plan-grid">
+                <button type="button" class="offer-plan-card selected" data-plan-id="" aria-pressed="true" onclick="selectOfferCard(this, '')">
+                    <span class="offer-plan-name">One-Time Payment</span>
+                    <span class="offer-plan-monthly"><strong>${clientMoney(pricing.discounted)}</strong><small>paid once</small></span>
+                    <span class="offer-plan-total">${pricing.hasDiscount ? `Save ${clientMoney(pricing.saving)} today` : 'Full project price'}</span>
+                </button>
+                ${planCards}
+            </div>
+            ${ctx.plans.length && !ctx.applyToPlans && pricing.hasDiscount
+                ? '<p class="offer-terms"><i class="fas fa-circle-info"></i> The offer applies to the one-time price only; installment plans are quoted at their listed totals.</p>'
+                : ''}
+        </div>
+
+        <div class="offer-actions">
+            <button type="button" class="btn btn-primary offer-cta" onclick="proceedFromOfferPage()"><i class="fas fa-arrow-right"></i> Proceed to Order</button>
+            <button type="button" class="btn btn-outline" onclick="closePageModal('offerPage')"><i class="fas fa-arrow-left"></i> Back to services</button>
+        </div>
+    `;
+}
+
+window.selectOfferCard = function (element, planId) {
+    offerSelectedPlanId = planId || '';
+    const body = document.getElementById('offerPageBody');
+    if (!body) return;
+    body.querySelectorAll('.offer-plan-card').forEach(card => {
+        const isTarget = card === element;
+        card.classList.toggle('selected', isTarget);
+        card.setAttribute('aria-pressed', isTarget ? 'true' : 'false');
+    });
+};
+
+window.proceedFromOfferPage = function () {
+    const ctx = activeServiceContext;
+    if (!ctx) { closePageModal('offerPage'); return; }
+    closePageModal('offerPage');
+    window.openInquiryForm(ctx.service.id, offerSelectedPlanId);
+};
+
 const inquiryForm = document.getElementById('inquiryForm');
 if (inquiryForm) {
     inquiryForm.addEventListener('submit', async function (e) {
@@ -1703,6 +2023,8 @@ if (inquiryForm) {
         const btn = document.getElementById('inquirySubmitBtn');
         const originalText = btn ? btn.innerHTML : '';
         const serviceId = document.getElementById('inquiryServiceId').value || null;
+        const planSelect = document.getElementById('inquiryPlanSelect');
+        const planId = (planSelect && !planSelect.disabled) ? (planSelect.value || null) : null;
         const text = (document.getElementById('inquiryMessage').value || '').trim();
         const success = document.getElementById('inquirySuccessMsg');
 
@@ -1723,7 +2045,7 @@ if (inquiryForm) {
 
             const { data, error } = await window.supabaseClient
                 .from('inquiries')
-                .insert([{ user_id: user.id, service_id: serviceId, message: text }])
+                .insert([{ user_id: user.id, service_id: serviceId, plan_id: planId, message: text }])
                 .select('id');
 
             if (error) throw error;
@@ -1731,6 +2053,30 @@ if (inquiryForm) {
             if (!data || !data.length) {
                 throw new Error('Nothing was saved — the "inquiries" row level security policies are blocking this account. Run ' + INQUIRIES_MIGRATION_FILE + ' in the Supabase SQL Editor.');
             }
+
+            // Notify the admin by email (Resend key lives in api/send-email.js).
+            // This is fire-and-forget: the inquiry is already saved.
+            const ctx = activeServiceContext;
+            const selectedPlan = (ctx && planId)
+                ? ctx.plans.find(item => item.plan.id === planId)
+                : null;
+            notifyAdminByEmail({
+                type: 'Service Inquiry',
+                name: (currentUser && currentUser.name) || '',
+                email: user.email || (currentUser && currentUser.email) || '',
+                phone: (currentUser && currentUser.phone) || '',
+                service_name: ctx ? (ctx.service.name || '') : '',
+                price: ctx
+                    ? (ctx.pricing.hasDiscount ? clientMoney(ctx.pricing.discounted) : clientMoney(ctx.pricing.base))
+                    : '',
+                offer: (ctx && ctx.offer) ? (ctx.offer.discount_text || ctx.offer.title || '') : '',
+                message: text,
+                plan_name: selectedPlan ? (selectedPlan.plan.plan_name || '') : '',
+                plan_down: selectedPlan ? clientMoney(selectedPlan.price.down) : '',
+                plan_monthly: selectedPlan ? clientMoney(selectedPlan.price.monthly) : '',
+                plan_months: selectedPlan ? selectedPlan.price.months : 0,
+                plan_total: selectedPlan ? clientMoney(selectedPlan.price.total) : ''
+            });
 
             clearAuthStatus('inquiryStatus');
             document.getElementById('inquiryMessage').value = '';

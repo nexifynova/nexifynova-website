@@ -123,9 +123,21 @@
     function applyNavItems(hiddenNavs, hiddenSections) {
         var hidden = {};
         toList(hiddenNavs).forEach(function (id) { hidden[id] = true; });
-        toList(hiddenSections).forEach(function (section) {
+
+        var hiddenList = toList(hiddenSections);
+        hiddenList.forEach(function (section) {
             var navId = SECTION_NAV_MAP[section];
             if (navId) hidden[navId] = true;
+        });
+
+        // A section that the admin switched ON owns its navbar link.
+        // `nav_items` is the list of *hidden* links; an older save (or the
+        // inverted legacy UI) could still contain `nav-testimonials` while
+        // `hidden_sections` no longer mentions testimonials. Honouring both
+        // fields left the section visible but its link missing from the navbar,
+        // so the visible section always wins here.
+        Object.keys(SECTION_NAV_MAP).forEach(function (section) {
+            if (hiddenList.indexOf(section) === -1) delete hidden[SECTION_NAV_MAP[section]];
         });
 
         document.querySelectorAll('#dynamicNavContainer > li[id^="nav-"]').forEach(function (el) {

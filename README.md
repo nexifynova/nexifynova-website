@@ -93,11 +93,13 @@ place, so re-running an older file after a newer one is not supported:
 3. `supabase/migrations/20261211_inquiries_client_orders.sql`
 4. `supabase/migrations/20261212_crm_deals_orders_revenue.sql`
 5. `supabase/migrations/20261213_jobs_rls_and_function_search_path.sql`
+6. `supabase/migrations/20261214_service_plans_admin_notifications.sql`
 
-**Status: all five are applied on `wsflwxtmuuauqmsfhnux`.** Step 4 was applied
+**Status: all six are applied on `wsflwxtmuuauqmsfhnux`.** Step 4 was applied
 as migration `crm_deals_orders_revenue_phase3`, which is also what created
 `NN-ORD-2026-001` as the next order number; step 5 is
-`jobs_rls_and_function_search_path`. Every statement is idempotent, so
+`jobs_rls_and_function_search_path`; step 6 is
+`service_plans_and_admin_notifications_v2`. Every statement is idempotent, so
 re-pasting a file to double-check is safe.
 
 Two things in that file depend on the live schema rather than on assumptions:
@@ -182,6 +184,57 @@ and their UPDATE/DELETE touch 0 rows; an admin (`is_admin` = true) sees the
 inactive row and can insert. `function_search_path_mutable` now reports only
 `public.notify_new_order`, which is outside this change.
 
+### CRM phase 4 — plans, dynamic discounts, notifications & social proof
+
+`supabase/migrations/20261214_service_plans_admin_notifications.sql` adds the
+last pieces of the CRM. It is **already applied** on `wsflwxtmuuauqmsfhnux`:
+
+| Object | What it is for |
+| --- | --- |
+| `public.service_plans` | Multi-installment plans per service: `plan_name`, `down_payment`, `monthly_installment`, `total_months`, `total_cost`, `is_active`, `sort_order` |
+| `public.services.discount_applies_to_all_plans` | `true` = the linked offer's % also comes off every installment plan; `false` = the discount is on the one-time price only |
+| `public.inquiries.plan_id` | The plan the client picked (`uuid`, cleared when the plan is deleted) — `inquiries.id` itself stays `bigint` |
+| `public.notify_events` | One row per event, written by triggers (`notify_on_inquiry`, `notify_on_order`, `notify_on_profile`) and read only by admins |
+
+Access model: anonymous visitors can read **active** plans (the offer page needs
+them), admins write plans with `public.is_admin(auth.uid())`, and
+`notify_events` is admin-only for `SELECT`/`UPDATE` with **no** insert policy —
+the `SECURITY DEFINER` trigger function `public.log_notify_event()` writes it, and
+it swallows every exception so a notification can never fail a client's
+inquiry, order or sign-up.
+
+The file also repairs the live `site_settings` row (it still carried
+`hidden_sections = ["testimonials"]`, which is why the Testimonials **link** kept
+disappearing even after the section was switched back on).
+
+The same change ships five UI pieces:
+
+* **Smart pricing** — `parseOfferPercent()` reads the percentage out of
+  `offers.discount_text` ("20% OFF for the first 5 clients"). The card shows the
+  original price struck through, the discounted price in gold and a `Save 20%`
+  badge. Text without a `%` is treated as a label only, so nothing is ever shown
+  as discounted when it is not.
+* **Installment plans** — a plan repeater in **Manage Services**
+  (`#servicePlanRows`) writes `service_plans`; the client dashboard picks the
+  plan in the **Inquire / Order Now** modal and sends `inquiries.plan_id`.
+* **Full-screen offer page** — `#offerPage` (dark + gold, `js/main.js`
+  `openServiceOffer`) shows the strike-through price, the oversized discounted
+  price, every plan and a **Proceed to Order** button.
+* **Admin notifications** — a fixed rail inside the SPA dashboard, a blinking
+  bell with a red unread badge, a `LIVE` ticker, and `window.speechSynthesis`
+  announcements for events that arrive while the dashboard is open
+  (`js/admin.js`, polled every 20 s from `public.notify_events`).
+* **Live visitor social proof** — `js/social-proof.js` shows a bottom-left
+  widget for 10 s every 30 s; the dot colour is the message (green = order,
+  orange = offer viewed, blue = browsing), and it stays hidden in the admin
+  panel or after the visitor dismisses it.
+
+Email notifications reuse the existing `api/send-email.js` route (Resend, server
+key): it now accepts `Service Inquiry` and `New Client Signup` payloads in
+addition to the contact / career / employee-order ones, and the inquiry email
+includes the chosen plan (down payment, monthly × months, total). A failure there
+is logged and ignored — the database row is already saved.
+
 ### Routes
 
 * `/` – marketing site (`index.html`)
@@ -189,6 +242,8 @@ inactive row and can insert. `function_search_path_mutable` now reports only
 * `/reset-password` – rewritten to `reset-password.html`
 * `/api/site-settings` – public GET, admin POST (verified write)
 * `/api/request-password-reset` – admin recovery email via Resend
+* `/api/send-email` – admin notification email (contact, career, employee order,
+  service inquiry, new client signup) via Resend
 
 ## Troubleshooting
 

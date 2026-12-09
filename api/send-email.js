@@ -36,7 +36,15 @@ const NOTIFY_EMAIL = envValue('ADMIN_EMAIL') || 'info@nexifynova.co.uk';
 const FROM_EMAIL = envValue('RESEND_FROM') || 'Nexify Nova <info@nexifynova.co.uk>';
 const REPLY_TO = envValue('RESEND_REPLY_TO') || 'info@nexifynova.co.uk';
 
-const ALLOWED_TYPES = ['Contact Message', 'Job Application', 'New Employee Order'];
+const ALLOWED_TYPES = [
+    'Contact Message',
+    'Job Application',
+    'New Employee Order',
+    // CRM: a signed-in client asked about / ordered a service (with a plan).
+    'Service Inquiry',
+    // CRM: a new client account was created.
+    'New Client Signup'
+];
 const MAX_BODY_BYTES = 32 * 1024;
 const MAX_TEXT = 5000;
 
@@ -146,6 +154,49 @@ function buildOrderEmail(order) {
     ].join('\n'));
 }
 
+// Service inquiry: the client picked a service (and, when the admin created
+// one, an installment plan). The plan summary is rendered as its own block so
+// the admin sees the money at a glance.
+function buildInquiryEmail(entry) {
+    const plan = entry.plan;
+    const planBlock = plan
+        ? `<div style="background:#fff; padding:15px; border-left:3px solid #d4a02b; margin:10px 0;">
+               <p style="margin:0 0 6px;"><strong>Selected Plan:</strong> ${escapeHtml(plan.name)}</p>
+               <p style="margin:0 0 6px;"><strong>Down Payment:</strong> ${escapeHtml(plan.down)}</p>
+               <p style="margin:0 0 6px;"><strong>Monthly Installment:</strong> ${escapeHtml(plan.monthly)} × ${escapeHtml(plan.months)} month(s)</p>
+               <p style="margin:0;"><strong>Total Cost:</strong> ${escapeHtml(plan.total)}</p>
+           </div>`
+        : '<p><strong>Selected Plan:</strong> One-time payment</p>';
+
+    return wrap('📨 New Service Inquiry', [
+        row('Client Name', escapeHtml(entry.name || entry.email || 'Client')),
+        row('Client Email', escapeHtml(entry.email || 'N/A')),
+        row('Phone', escapeHtml(entry.phone || 'N/A')),
+        row('Service', escapeHtml(entry.service_name || 'Not specified')),
+        row('Price', escapeHtml(entry.price || 'On request')),
+        row('Offer', escapeHtml(entry.offer || 'No offer attached')),
+        planBlock,
+        '<p><strong>Client Message:</strong></p>',
+        `<div style="background:#fff; padding:15px; border-left:3px solid #d4a02b;">${richText(entry.message)}</div>`,
+        '<br>',
+        `<p><a href="${escapeHtml(`${SITE_URL}/admin`)}" style="background:#d4a02b; color:#fff; padding:10px 20px; text-decoration:none; border-radius:5px;">Open the Admin Panel</a></p>`
+    ].join('\n'));
+}
+
+// New client registration.
+function buildSignupEmail(entry) {
+    return wrap('🎉 New Client Registered', [
+        row('Name', escapeHtml(entry.name || 'N/A')),
+        row('Email', escapeHtml(entry.email || 'N/A')),
+        row('Phone', escapeHtml(entry.phone || 'N/A')),
+        row('Business', escapeHtml(entry.business || 'N/A')),
+        row('Business Type', escapeHtml(entry.biz_type || 'N/A')),
+        row('City', escapeHtml(entry.city || 'N/A')),
+        '<br>',
+        `<p><a href="${escapeHtml(`${SITE_URL}/admin`)}" style="background:#d4a02b; color:#fff; padding:10px 20px; text-decoration:none; border-radius:5px;">Open the Admin Panel</a></p>`
+    ].join('\n'));
+}
+
 function buildNotificationEmail(entry) {
     return wrap(`New ${escapeHtml(entry.type)} Received`, [
         row('Name', escapeHtml(entry.name)),
@@ -214,18 +265,44 @@ async function handler(req, res) {
     const requirement = plain(body.requirement);
 
     const isOrder = type === 'New Employee Order';
+    const isInquiry = type === 'Service Inquiry';
+    const isSignup = type === 'New Client Signup';
     const senderName = isOrder ? clientName : name;
 
-    if (!senderName || (isOrder ? !plain(body.order_id, 40) : !message)) {
+    // Validation differs per shape: an order needs its id, a signup only needs a
+    // name, everything else must carry a message.
+    const missingFields = isOrder
+        ? (!senderName || !plain(body.order_id, 40))
+        : (isSignup ? !senderName : (!senderName || !message));
+    if (missingFields) {
         return res.status(400).json({ error: 'Required fields are missing.', code: 'invalid_payload' });
     }
 
-    const subject = isOrder
-        ? oneLine(`New Order: ${plain(body.order_id, 40)} from ${clientName}`, 160)
-        : oneLine(`New ${type} from ${name}`, 160);
+    const planMonths = Math.max(0, Math.min(600, Math.round(Number(body.plan_months || 0)) || 0));
+    const planSummary = (isInquiry && planMonths > 0)
+        ? {
+            name: plain(body.plan_name, 80) || 'Installment plan',
+            down: plain(body.plan_down, 40) || '0',
+            monthly: plain(body.plan_monthly, 40) || '0',
+            months: String(planMonths),
+            total: plain(body.plan_total, 40) || '0'
+        }
+        : null;
 
-    const html = isOrder
-        ? buildOrderEmail({
+    let subject;
+    if (isOrder) {
+        subject = oneLine(`New Order: ${plain(body.order_id, 40)} from ${clientName}`, 160);
+    } else if (isInquiry) {
+        subject = oneLine(`New Service Inquiry: ${plain(body.service_name, 120) || 'Service'} from ${name || email}`, 160);
+    } else if (isSignup) {
+        subject = oneLine(`New Client Registration: ${name}`, 160);
+    } else {
+        subject = oneLine(`New ${type} from ${name}`, 160);
+    }
+
+    let html;
+    if (isOrder) {
+        html = buildOrderEmail({
             order_id: plain(body.order_id, 40),
             client_name: clientName,
             company_name: plain(body.company_name, 120),
@@ -233,8 +310,30 @@ async function handler(req, res) {
             budget: plain(body.budget, 40),
             offer: plain(body.offer, 40),
             requirement
-        })
-        : buildNotificationEmail({ type, name, email, phone, message });
+        });
+    } else if (isInquiry) {
+        html = buildInquiryEmail({
+            name,
+            email,
+            phone,
+            service_name: plain(body.service_name, 120),
+            price: plain(body.price, 60),
+            offer: plain(body.offer, 160),
+            message,
+            plan: planSummary
+        });
+    } else if (isSignup) {
+        html = buildSignupEmail({
+            name,
+            email,
+            phone,
+            business: plain(body.business, 160),
+            biz_type: plain(body.biz_type, 80),
+            city: plain(body.city, 80)
+        });
+    } else {
+        html = buildNotificationEmail({ type, name, email, phone, message });
+    }
 
     try {
         const data = await sendViaResend({
