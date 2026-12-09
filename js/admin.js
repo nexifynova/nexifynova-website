@@ -15,13 +15,57 @@ function showAdminLoginNotice(show) {
     if (notice) notice.style.display = show ? 'block' : 'none';
 }
 
-// Open the sign-in page with the "Admin Access" banner visible.
-window.openAdminLogin = function () {
-    showAdminLoginNotice(true);
+// The admin sign-in is a small popup over whatever page is open - never a
+// redirect. /admin is rewritten to index.html by vercel.json, so navigating
+// away would throw away the request that brought the operator here.
+window.openAdminLogin = function (reason) {
     if (typeof closePageModal === 'function') closePageModal('registerPage');
-    if (typeof openPageModal === 'function') openPageModal('loginPage');
-    const emailInput = document.getElementById('loginEmail');
-    if (emailInput) setTimeout(() => { try { emailInput.focus(); } catch (e) {} }, 200);
+    const modal = document.getElementById('adminLoginModal');
+    if (!modal) {
+        // Older markup without the popup: fall back to the login page banner.
+        showAdminLoginNotice(true);
+        if (typeof openPageModal === 'function') openPageModal('loginPage');
+        return;
+    }
+    showAdminLoginNotice(false);
+    modal.style.display = 'flex';
+    modal.setAttribute('aria-hidden', 'false');
+    document.body.style.overflow = 'hidden';
+    const status = document.getElementById('adminLoginStatus');
+    if (status && !reason) {
+        status.className = 'auth-status';
+        status.innerHTML = '';
+        status.style.display = 'none';
+    }
+    if (reason) setAdminLoginStatus('error', reason);
+    const emailInput = document.getElementById('adminLoginEmail');
+    if (emailInput) setTimeout(() => { try { emailInput.focus(); } catch (e) { /* ignore */ } }, 120);
+};
+
+function setAdminLoginStatus(tone, html) {
+    const status = document.getElementById('adminLoginStatus');
+    if (!status) return;
+    status.className = 'auth-status is-visible is-' + (tone || 'info');
+    status.innerHTML = html;
+    status.style.display = 'block';
+}
+
+// X / Escape / backdrop click. `returnHome` also puts the address bar back on
+// the home page when the popup was opened by /admin or #admin.
+window.closeAdminLoginModal = function (returnHome) {
+    const modal = document.getElementById('adminLoginModal');
+    if (modal) {
+        modal.style.display = 'none';
+        modal.setAttribute('aria-hidden', 'true');
+    }
+    const password = document.getElementById('adminLoginPassword');
+    if (password) password.value = '';
+    document.body.style.overflow = 'auto';
+    try { sessionStorage.removeItem('adminRequested'); } catch (e) { /* ignore */ }
+    if (returnHome && typeof window.isAdminRoute === 'function' && window.isAdminRoute()) {
+        try { window.history.replaceState({}, document.title, '/'); } catch (e) { /* ignore */ }
+        if (typeof window.scrollTo === 'function') window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
 };
 
 // Reported once per page load: a transport failure must not be retried into an
@@ -85,6 +129,9 @@ window.ensureAdminAccess = async function () {
         await window.openAdminPanel();
         return true;
     }
+    // The popup owns the retry. Keep no stale "admin requested" marker behind,
+    // otherwise the next ordinary sign-in would be treated as an admin attempt.
+    try { sessionStorage.removeItem('adminRequested'); } catch (e) { /* ignore */ }
     window.openAdminLogin();
     return false;
 };
@@ -95,6 +142,7 @@ window.promptAdmin = function () {
 
 window.openAdminPanel = async function () {
     showAdminLoginNotice(false);
+    if (typeof window.closeAdminLoginModal === 'function') window.closeAdminLoginModal(false);
     if (typeof closePageModal === 'function') closePageModal('loginPage');
     if (typeof openPageModal === 'function') openPageModal('adminPage');
     await window.updateDashboardStats();
@@ -132,12 +180,114 @@ window.logoutAdmin = function () {
     if (typeof closePageModal === 'function') closePageModal('adminPage');
     document.body.style.overflow = 'auto';
     showAdminLoginNotice(false);
+    if (typeof window.closeAdminLoginModal === 'function') window.closeAdminLoginModal(false);
     try { window.supabaseClient.auth.signOut(); } catch (e) {}
     // When the dashboard was opened from /admin, return to the public home page.
     if (window.isAdminRoute() && /(^|\/)admin(\.html)?$/i.test((window.location.pathname || '').replace(/\/+$/, ''))) {
         window.location.href = '/';
     }
 };
+
+// ------------------------------------------------------------
+// ADMIN SIGN-IN POPUP (form handling)
+// ------------------------------------------------------------
+// `adminLoginModalBusy` stops the global auth listener from handling the same
+// sign-in a second time: this handler already verifies the role and chooses
+// between the dashboard and an inline error.
+window.adminLoginModalBusy = false;
+
+function escapeAdminLoginText(value) {
+    return String(value == null ? '' : value)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+const adminLoginForm = document.getElementById('adminLoginForm');
+if (adminLoginForm) {
+    adminLoginForm.addEventListener('submit', async function (e) {
+        e.preventDefault();
+        const emailInput = document.getElementById('adminLoginEmail');
+        const passwordInput = document.getElementById('adminLoginPassword');
+        const submitBtn = document.getElementById('adminLoginSubmitBtn');
+        const email = emailInput ? emailInput.value.trim() : '';
+        const password = passwordInput ? passwordInput.value : '';
+
+        if (!email || !password) {
+            setAdminLoginStatus('error', '<i class="fas fa-exclamation-triangle"></i> Enter the admin email address and password.');
+            return;
+        }
+        if (!window.supabaseClient) {
+            setAdminLoginStatus('error', '<i class="fas fa-plug"></i> '
+                + escapeAdminLoginText(window.supabaseConfigError || 'The database client did not start.')
+                + ' Reload the page to try again.');
+            return;
+        }
+
+        const originalLabel = submitBtn ? submitBtn.innerHTML : '';
+        if (submitBtn) {
+            submitBtn.disabled = true;
+            submitBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Signing in...';
+        }
+        setAdminLoginStatus('info', '<i class="fas fa-shield-alt"></i> Checking admin access...');
+        window.adminLoginModalBusy = true;
+        try {
+            const { error } = await window.supabaseClient.auth.signInWithPassword({ email: email, password: password });
+            if (error) {
+                // A CORS / offline failure is not a wrong password - say which it is.
+                if (window.isNetworkError && window.isNetworkError(error)) {
+                    setAdminLoginStatus('error', '<i class="fas fa-plug"></i> '
+                        + escapeAdminLoginText(window.describeSupabaseFailure ? window.describeSupabaseFailure(error) : error.message));
+                    return;
+                }
+                if (/email not confirmed/i.test(String(error.message || ''))) {
+                    setAdminLoginStatus('info', '<i class="fas fa-envelope-open-text"></i> This admin email is not verified yet. Confirm it from the inbox, then sign in.');
+                    return;
+                }
+                setAdminLoginStatus('error', '<i class="fas fa-lock"></i> '
+                    + escapeAdminLoginText(error.message || 'Sign-in failed.'));
+                return;
+            }
+
+            //Only role = 'admin' in public.profiles may open the dashboard.
+            const isAdmin = await verifyAdminSession();
+            if (!isAdmin) {
+                if (adminDbUnreachableNotified) {
+                    setAdminLoginStatus('error', '<i class="fas fa-plug"></i> The database could not be reached, so the admin role could not be checked. See the message above.');
+                } else {
+                    setAdminLoginStatus('error', '<i class="fas fa-ban"></i> This account does not have admin access. Only accounts with the <strong>admin</strong> role can open the dashboard.');
+                    try { await window.supabaseClient.auth.signOut(); } catch (err) { /* ignore */ }
+                }
+                return;
+            }
+
+            if (passwordInput) passwordInput.value = '';
+            if (typeof nxToast === 'function') nxToast('Admin access granted. Opening the dashboard.', 'success');
+            await window.openAdminPanel();
+        } catch (err) {
+            if (window.isNetworkError && window.isNetworkError(err)) {
+                setAdminLoginStatus('error', '<i class="fas fa-plug"></i> '
+                    + escapeAdminLoginText(window.describeSupabaseFailure ? window.describeSupabaseFailure(err) : (err && err.message)));
+            } else {
+                setAdminLoginStatus('error', '<i class="fas fa-lock"></i> '
+                    + escapeAdminLoginText((err && err.message) || 'Sign-in failed.'));
+            }
+        } finally {
+            window.adminLoginModalBusy = false;
+            if (submitBtn) {
+                submitBtn.disabled = false;
+                submitBtn.innerHTML = originalLabel;
+            }
+        }
+    });
+}
+
+const adminLoginModalEl = document.getElementById('adminLoginModal');
+if (adminLoginModalEl) {
+    // Clicking the dimmed backdrop behaves like the X button.
+    adminLoginModalEl.addEventListener('click', function (e) {
+        if (e.target === adminLoginModalEl) window.closeAdminLoginModal(true);
+    });
+}
 
 if (!window.supabaseClient) {
     // Without a client the rest of this file would have thrown right here, taking
@@ -146,6 +296,9 @@ if (!window.supabaseClient) {
     console.error('Admin auth listener skipped:', window.supabaseConfigError || 'supabaseClient is missing');
 } else window.supabaseClient.auth.onAuthStateChange((event, session) => {
     if (!session) return;
+    // The popup handler verifies the role itself (inline error instead of an
+    // alert), so the very same sign-in must not be handled twice here.
+    if (window.adminLoginModalBusy) return;
     const requested = sessionStorage.getItem('adminRequested') === 'true';
     // Re-open the dashboard when the user asked for admin, or when this page IS the admin route.
     if (!requested && !window.isAdminRoute()) return;
@@ -157,8 +310,14 @@ if (!window.supabaseClient) {
         }
         if (!requested) return; // silent for non-admins just browsing /admin
         sessionStorage.removeItem('adminRequested');
-        alert('This account does not have admin access. Please sign in with an admin account.');
-        window.openAdminLogin();
+        // A transport failure already produced its own explanation; adding
+        // "not an admin" on top of it would send the operator down a false path.
+        if (!adminDbUnreachableNotified) {
+            alert('This account does not have admin access. Please sign in with an admin account.');
+        }
+        window.openAdminLogin(adminDbUnreachableNotified
+            ? 'The database could not be reached, so this account could not be verified as an admin.'
+            : 'That account is not an admin. Use an account with the admin role.');
     }, 400);
 });
 

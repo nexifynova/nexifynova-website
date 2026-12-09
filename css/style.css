@@ -565,13 +565,18 @@ html.settings-loading #dynamicNavContainer {
 html.auth-loading #userDropdownLabel {
     visibility: hidden;
 }
-html.auth-loading #userDropdownMenu > li {
+/* Only the signed-in entries are held back. The guest sign-in buttons stay
+   visible on purpose: when the auth check cannot finish (offline, paused
+   project, blocked CDN) gating every entry left the menu opening completely
+   empty, which read as "clicking Guest does nothing". */
+html.auth-loading #userDropdownMenu > li#profileDropdownItem,
+html.auth-loading #userDropdownMenu > li#employeeDashboardDropdownItem,
+html.auth-loading #userDropdownMenu > li#logoutDropdownItem,
+html.auth-loading #userDropdownMenu > li#dropdownDivider {
     display: none !important;
 }
 
-/* Auth-dependent dropdown entries: hidden until JS shows the right ones. */
-#loginDropdownItem,
-#registerDropdownItem,
+/* Auth-dependent dropdown entries: only the signed-in ones start hidden. */
 #profileDropdownItem,
 #employeeDashboardDropdownItem,
 #logoutDropdownItem,
@@ -1087,6 +1092,58 @@ body.light-mode .page-modal .modal-close-btn { background: rgba(245, 245, 240, 0
 .client-profile-modal .profile-card .profile-detail { display: flex; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid var(--border-subtle); font-size: 0.9rem; }
 .client-profile-modal .profile-card .profile-detail .label { color: var(--text-muted); font-weight: 500; }
 .client-profile-modal .profile-card .profile-detail .value { color: var(--text-primary); font-weight: 500; text-align: right; }
+
+/* ===== SIGN-IN INTENT SWITCH (Employee vs Outsider User) ===== */
+.auth-intent-switch {
+    display: flex; gap: 10px; margin-bottom: 14px;
+}
+.auth-intent-btn {
+    flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px;
+    padding: 11px 12px; font-size: 0.85rem; font-weight: 600; font-family: 'Inter', sans-serif;
+    color: var(--text-secondary); background: var(--bg-secondary);
+    border: 1px solid var(--border-subtle); border-radius: var(--radius-sm);
+    cursor: none; transition: all var(--transition);
+}
+.auth-intent-btn i { color: var(--accent-gold); }
+.auth-intent-btn:hover { color: var(--text-primary); border-color: var(--accent-gold); }
+.auth-intent-btn.active {
+    color: var(--bg-primary); background: var(--accent-gold); border-color: var(--accent-gold);
+}
+.auth-intent-btn.active i { color: var(--bg-primary); }
+.auth-intent-hint {
+    display: flex; align-items: flex-start; gap: 8px;
+    margin: 0 0 18px; font-size: 0.82rem; line-height: 1.5; color: var(--text-secondary);
+}
+.auth-intent-hint i { color: var(--accent-gold); margin-top: 3px; }
+
+/* ===== ADMIN ACCESS POPUP (small, centered, over the current page) ===== */
+.auth-popup {
+    position: fixed; inset: 0; z-index: 6500;
+    display: flex; align-items: center; justify-content: center;
+    padding: 24px; background: rgba(0, 0, 0, 0.82);
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+}
+.auth-popup-card {
+    position: relative; width: 100%; max-width: 380px;
+    padding: 34px 28px 26px; text-align: center;
+    background: var(--bg-card); border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg); box-shadow: var(--shadow-card);
+    max-height: 90vh; overflow-y: auto;
+    animation: pageModalIn 0.3s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+}
+.auth-popup-card .auth-popup-icon { font-size: 1.7rem; color: var(--accent-gold); margin-bottom: 10px; }
+.auth-popup-card h3 { font-size: 1.25rem; font-weight: 700; margin-bottom: 6px; }
+.auth-popup-card .auth-popup-sub { font-size: 0.84rem; line-height: 1.5; color: var(--text-secondary); margin-bottom: 22px; }
+.auth-popup-card .form-group { text-align: left; }
+.auth-popup-card .auth-status { text-align: left; }
+.auth-popup-close {
+    position: absolute; top: 10px; right: 12px; width: 34px; height: 34px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 1.5rem; line-height: 1; color: var(--text-muted);
+    background: none; border: none; border-radius: 50%; cursor: none;
+    transition: all var(--transition);
+}
+.auth-popup-close:hover { color: var(--bg-primary); background: var(--accent-gold); transform: rotate(90deg); }
 
 /* ===== RESPONSIVE ===== */
 @media (max-width: 992px) {

@@ -199,6 +199,10 @@ document.addEventListener('keydown', function(event) {
         });
         const clientProfile = document.getElementById('clientProfileModal');
         if (clientProfile && clientProfile.style.display === 'flex') { closeClientProfile(); }
+        const adminPopup = document.getElementById('adminLoginModal');
+        if (adminPopup && adminPopup.style.display === 'flex' && typeof window.closeAdminLoginModal === 'function') {
+            window.closeAdminLoginModal(true);
+        }
     }
 });
 
@@ -319,7 +323,8 @@ function markAuthReady() {
 
 function updateNavbarUser() {
     const label = document.getElementById('userDropdownLabel');
-    const loginItem = document.getElementById('loginDropdownItem');
+    const loginEmpItem = document.getElementById('loginEmployeeDropdownItem');
+    const loginClientItem = document.getElementById('loginClientDropdownItem');
     const registerItem = document.getElementById('registerDropdownItem');
     const divider = document.getElementById('dropdownDivider');
     const empDashItem = document.getElementById('employeeDashboardDropdownItem');
@@ -331,7 +336,8 @@ function updateNavbarUser() {
 
     if (currentUser) {
         label.textContent = currentUser.name || 'User';
-        if(loginItem) loginItem.style.display = 'none';
+        if(loginEmpItem) loginEmpItem.style.display = 'none';
+        if(loginClientItem) loginClientItem.style.display = 'none';
         if(registerItem) registerItem.style.display = 'none';
         if(divider) divider.style.display = 'block';
         
@@ -346,12 +352,99 @@ function updateNavbarUser() {
     } else {
         label.textContent = 'Guest';
         label.style.color = ''; 
-        if(loginItem) loginItem.style.display = 'block';
+        if(loginEmpItem) loginEmpItem.style.display = 'block';
+        if(loginClientItem) loginClientItem.style.display = 'block';
         if(registerItem) registerItem.style.display = 'block';
         if(divider) divider.style.display = 'none';
         if(empDashItem) empDashItem.style.display = 'none';
         if(profileItem) profileItem.style.display = 'none';
         if(logoutItem) logoutItem.style.display = 'none';
+    }
+}
+
+// ------------------------------------------------------------
+// SIGN-IN INTENT: "Employee" vs "Outsider User"
+// ------------------------------------------------------------
+// One form serves both roles - the credentials are the same - so the intent
+// only decides where a successful sign-in lands and what the form says it will
+// do. It is a hint, never a gate: the account's real role in public.profiles
+// always wins (see routeAfterPasswordLogin).
+let authIntent = 'client';
+const AUTH_INTENT_COPY = {
+    employee: {
+        hint: 'Signing in as an <strong>employee</strong> opens your employee dashboard.',
+        button: 'Sign in as Employee'
+    },
+    client: {
+        hint: 'Signing in as an <strong>outsider user</strong> opens your client dashboard.',
+        button: 'Sign in as Outsider User'
+    }
+};
+
+function setAuthIntent(intent) {
+    authIntent = (intent === 'employee') ? 'employee' : 'client';
+    const empBtn = document.getElementById('intentEmployeeBtn');
+    const clientBtn = document.getElementById('intentClientBtn');
+    if (empBtn) empBtn.classList.toggle('active', authIntent === 'employee');
+    if (clientBtn) clientBtn.classList.toggle('active', authIntent === 'client');
+    const hint = document.getElementById('authIntentHint');
+    if (hint) {
+        hint.innerHTML = '<i class="fas fa-info-circle"></i> <span>' + AUTH_INTENT_COPY[authIntent].hint + '</span>';
+    }
+    const submitBtn = document.getElementById('loginSubmitBtn');
+    if (submitBtn) submitBtn.textContent = AUTH_INTENT_COPY[authIntent].button;
+    return authIntent;
+}
+window.setAuthIntent = setAuthIntent;
+
+// Called by the two "Sign in as ..." entries in the Guest dropdown.
+window.startRoleSignIn = function (intent) {
+    setAuthIntent(intent);
+    closeUserDropdown();
+    clearAuthStatus('loginStatus');
+    if (typeof openPageModal === 'function') openPageModal('loginPage');
+    const emailInput = document.getElementById('loginEmail');
+    if (emailInput) setTimeout(() => { try { emailInput.focus(); } catch (e) { /* ignore */ } }, 200);
+    return false;
+};
+
+// The chosen intent is honoured where it matches the account, and explained
+// where it does not - signing an outsider into the employee dashboard (or
+// leaving them on an empty page) would be worse than saying so.
+async function routeAfterPasswordLogin(session) {
+    if (!currentUser && session && session.user) {
+        await fetchUserProfile(session.user.id);
+    }
+    const role = currentUser && currentUser.role ? String(currentUser.role).toLowerCase() : 'client';
+    const name = (currentUser && (currentUser.name || currentUser.email)) || '';
+
+    closePageModal('loginPage');
+    closeUserDropdown();
+
+    if (role === 'admin') {
+        nxToast('Signed in as ' + name + ' (admin). Opening the admin dashboard.', 'success');
+        if (typeof window.openAdminPanel === 'function') { await window.openAdminPanel(); }
+        return;
+    }
+
+    if (role === 'employee') {
+        if (authIntent !== 'employee') {
+            nxToast('This is an employee account, so it opens the employee dashboard.', 'info');
+        }
+        if (typeof window.openEmployeeDashboard === 'function') { await window.openEmployeeDashboard(); }
+        return;
+    }
+
+    if (authIntent === 'employee') {
+        nxToast('This account is an outsider user account, so it has no employee dashboard. Opening your client dashboard instead.', 'info');
+    } else {
+        nxToast('Signed in as ' + name + '. Opening your client dashboard.', 'success');
+    }
+    if (typeof window.openClientServices === 'function') {
+        await window.openClientServices();
+    } else {
+        openPageModal('profilePage');
+        loadProfile();
     }
 }
 
@@ -516,7 +609,8 @@ if(logForm) {
             }
             clearAuthStatus('loginStatus');
             closePageModal('loginPage');
-            alert('Welcome back!');
+            // Land on the dashboard that belongs to the account's real role.
+            await routeAfterPasswordLogin(data && data.session);
         } catch (err) {
             // signInWithPassword() rejects instead of returning `error` when the
             // request never completes - "TypeError: Failed to fetch" on a CORS block
@@ -923,6 +1017,7 @@ if(empRegForm) {
 window.openEmployeeDashboard = async function() {
     if (!currentUser || currentUser.role !== 'employee') {
         alert('Please sign in as an Employee first.');
+        if (typeof setAuthIntent === 'function') setAuthIntent('employee');
         openPageModal('loginPage');
         return;
     }
@@ -1534,6 +1629,7 @@ function checkAdminHash() {
 
 document.addEventListener('DOMContentLoaded', function() {
     loadAndApplySettings();
+    setAuthIntent(authIntent);
     checkAdminHash();
 });
 
@@ -1837,6 +1933,7 @@ window.openClientServices = async function () {
     const user = await getClientSessionUser();
     if (!user) {
         closePageModal('profilePage');
+        if (typeof setAuthIntent === 'function') setAuthIntent('client');
         openPageModal('loginPage');
         setAuthStatus('loginStatus', 'info', 'Please sign in to connect with the company and place an order.');
         return;
