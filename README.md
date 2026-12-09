@@ -235,6 +235,15 @@ addition to the contact / career / employee-order ones, and the inquiry email
 includes the chosen plan (down payment, monthly × months, total). A failure there
 is logged and ignored — the database row is already saved.
 
+The same file also revokes `EXECUTE` on the trigger helpers
+(`log_notify_event`, `handle_new_user`, `notify_new_order`, `rls_auto_enable`)
+from `PUBLIC` — trigger functions are called by the trigger machinery, which
+performs no ACL check, so they must not be reachable as RPC endpoints (linter
+`0028` / `0029`). Verified by inserting `public.inquiries` **as the
+`authenticated` role**: the insert and the trigger both still succeed.
+`public.is_admin(uuid)` keeps its grant on purpose: RLS policies call it as the
+querying role and it only returns a boolean.
+
 ### Routes
 
 * `/` – marketing site (`index.html`)

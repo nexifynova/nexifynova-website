@@ -222,3 +222,22 @@ select tablename, policyname, cmd
 from pg_policies
 where schemaname = 'public' and tablename in ('service_plans', 'notify_events')
 order by tablename, policyname;
+
+-- 7. TRIGGER HELPERS ARE NOT RPC ENDPOINTS
+--    Trigger and event-trigger functions are invoked by the trigger machinery,
+--    which does not perform an ACL check, so `anon` / `authenticated` must not
+--    be able to reach them through /rest/v1/rpc either (Supabase linter 0028 /
+--    0029). Applied as migration `revoke_trigger_function_execute` and verified
+--    by inserting public.inquiries as the `authenticated` role: the insert and
+--    the notify_on_inquiry trigger both still succeed.
+--    public.is_admin(...) keeps its grant on purpose — RLS policies call it as
+--    the querying role and it only answers a boolean for the uid it is given.
+revoke all on function public.log_notify_event()  from public;
+revoke all on function public.handle_new_user()   from public;
+revoke all on function public.notify_new_order()  from public;
+revoke all on function public.rls_auto_enable()   from public;
+
+grant execute on function public.log_notify_event()  to service_role;
+grant execute on function public.handle_new_user()   to service_role;
+grant execute on function public.notify_new_order()  to service_role;
+grant execute on function public.rls_auto_enable()   to service_role;

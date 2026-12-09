@@ -252,8 +252,8 @@ async function handler(req, res) {
 
     const body = safeParse(req.body);
 
-    // Only the three payload shapes our own forms emit are accepted, so the
-    // subject line can never be dictated by the caller.
+    // Only the payload shapes our own forms emit are accepted, so the subject
+    // line can never be dictated by the caller.
     const requestedType = oneLine(body.type, 40);
     const type = ALLOWED_TYPES.indexOf(requestedType) === -1 ? 'Contact Message' : requestedType;
 
