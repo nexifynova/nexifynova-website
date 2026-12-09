@@ -9,6 +9,24 @@ const SUPABASE_ANON_KEY = 'sb_publishable_Y7IodREs-0HHi2BIevgLBQ_WqO63O5I';
 // never opens. Fail loudly instead, but keep the page itself alive.
 window.supabaseConfigError = null;
 
+// Captured before the client below exists. supabase-js consumes an OAuth /
+// confirmation return and strips the tokens out of the URL while it initialises,
+// so by the time js/main.js reads window.location the hash is already gone.
+// Keeping the original value is what lets a Google sign-in be routed to the right
+// dashboard even when the "sign-in pending" marker in sessionStorage is missing -
+// a redirect from nexifynova.co.uk to www.nexifynova.co.uk (or the reverse) is a
+// different origin with different storage, private mode clears it, and an in-app
+// browser may block it altogether.
+try {
+    window.NEXIFY_AUTH_REDIRECT = {
+        hash: window.location.hash || '',
+        search: window.location.search || '',
+        pathname: window.location.pathname || '/'
+    };
+} catch (e) {
+    window.NEXIFY_AUTH_REDIRECT = null;
+}
+
 if (!window.supabase || typeof window.supabase.createClient !== 'function') {
     window.supabaseClient = null;
     window.supabaseConfigError = 'The Supabase library (cdn.jsdelivr.net) did not load. '

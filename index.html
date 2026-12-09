@@ -135,8 +135,8 @@
                                     <i class="fas fa-chevron-down chevron"></i>
                                 </button>
                                 <ul class="dropdown-menu" id="userDropdownMenu">
-                                    <li id="loginEmployeeDropdownItem"><a href="#" onclick="startRoleSignIn('employee'); return false;"><i class="fas fa-user-tie"></i> Sign in as Employee</a></li>
-                                    <li id="loginClientDropdownItem"><a href="#" onclick="startRoleSignIn('client'); return false;"><i class="fas fa-user"></i> Sign in as Outsider User</a></li>
+                                    <li id="loginEmployeeDropdownItem"><a href="#" data-role-signin="employee" onclick="startRoleSignIn('employee'); return false;"><i class="fas fa-user-tie"></i> Sign in as Employee</a></li>
+                                    <li id="loginClientDropdownItem"><a href="#" data-role-signin="client" onclick="startRoleSignIn('client'); return false;"><i class="fas fa-user"></i> Sign in as Outsider User</a></li>
                                     <li id="registerDropdownItem"><a href="#" onclick="openPageModal('registerPage'); closeUserDropdown(); return false;"><i class="fas fa-user-plus"></i> Register</a></li>
                                     <li class="divider" id="dropdownDivider" style="display:none;"></li>
                                     <li><a href="#" onclick="openEmployeeDashboard(); closeUserDropdown(); return false;" id="employeeDashboardDropdownItem" style="display:none;"><i class="fas fa-chart-line"></i> My Dashboard</a></li>

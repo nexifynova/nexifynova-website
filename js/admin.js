@@ -121,14 +121,43 @@ async function verifyAdminSession() {
     }
 }
 
+// A signed-in Supabase session is persisted under `sb-<project-ref>-auth-token`.
+// Read synchronously so /admin can decide whether to show the sign-in popup
+// immediately instead of after a round-trip.
+function hasCachedSupabaseSession() {
+    try {
+        for (let i = 0; i < localStorage.length; i++) {
+            const key = localStorage.key(i) || '';
+            if (/^sb-.*-auth-token$/.test(key) && localStorage.getItem(key)) return true;
+        }
+    } catch (e) { /* storage blocked */ }
+    return false;
+}
+
 // Entry point used by /admin, #admin and the navbar "Admin" link.
 window.ensureAdminAccess = async function () {
-    sessionStorage.setItem('adminRequested', 'true');
-    if (await verifyAdminSession()) {
-        sessionStorage.removeItem('adminRequested');
-        await window.openAdminPanel();
-        return true;
+    // Storage throws in Safari private mode and whenever cookies are blocked.
+    // That exception used to escape this function before openAdminLogin() ran,
+    // so /admin sat on the home page with no sign-in popup at all.
+    try { sessionStorage.setItem('adminRequested', 'true'); } catch (e) { /* ignore */ }
+
+    // No cached session means no session can exist: show the popup now. Waiting
+    // for the verification round-trip first meant a paused project, an offline
+    // connection or a CORS block left the operator staring at a blank /admin.
+    if (!hasCachedSupabaseSession()) {
+        try { window.openAdminLogin(); } catch (e) { /* ignore */ }
     }
+
+    try {
+        if (await verifyAdminSession()) {
+            try { sessionStorage.removeItem('adminRequested'); } catch (e) { /* ignore */ }
+            await window.openAdminPanel();
+            return true;
+        }
+    } catch (err) {
+        console.error('Admin access check failed:', err);
+    }
+
     // The popup owns the retry. Keep no stale "admin requested" marker behind,
     // otherwise the next ordinary sign-in would be treated as an admin attempt.
     try { sessionStorage.removeItem('adminRequested'); } catch (e) { /* ignore */ }

@@ -397,16 +397,68 @@ function setAuthIntent(intent) {
 }
 window.setAuthIntent = setAuthIntent;
 
+// Opens one of the two sign-in pages. window.openPageModal is the normal path,
+// but nothing here depends on it being reachable: when it is missing or throws,
+// the modal is resolved and shown directly instead. A click that silently did
+// nothing was the reported symptom, so every failure below is visible in the
+// console and, when the modal cannot be opened at all, to the visitor.
+function openAuthPageModal(id) {
+    if (typeof window.openPageModal === 'function') {
+        try { window.openPageModal(id); } catch (err) { console.error('openPageModal("' + id + '") failed:', err); }
+    }
+    const modal = document.getElementById(id);
+    if (!modal) {
+        console.error('Cannot open #' + id + ': the element is not in the document.');
+        return false;
+    }
+    if (modal.style.display !== 'block') {
+        modal.style.display = 'block';
+        document.body.style.overflow = 'hidden';
+        modal.scrollTop = 0;
+    }
+    return true;
+}
+window.openAuthPageModal = openAuthPageModal;
+
+// Shared with the delegated listener below so one click cannot run the work twice.
+let lastRoleSignInAt = 0;
+
 // Called by the two "Sign in as ..." entries in the Guest dropdown.
 window.startRoleSignIn = function (intent) {
+    lastRoleSignInAt = Date.now();
     setAuthIntent(intent);
     closeUserDropdown();
+
+    // #adminLoginModal is stacked above every page modal, so opening the login
+    // page underneath an open admin popup looked like the click had failed.
+    if (typeof window.closeAdminLoginModal === 'function') {
+        try { window.closeAdminLoginModal(false); } catch (e) { /* ignore */ }
+    }
+
     clearAuthStatus('loginStatus');
-    if (typeof openPageModal === 'function') openPageModal('loginPage');
+    if (!openAuthPageModal('loginPage')) {
+        nxToast('The sign-in form could not be opened. Please reload the page.', 'error');
+        return false;
+    }
+
     const emailInput = document.getElementById('loginEmail');
     if (emailInput) setTimeout(() => { try { emailInput.focus(); } catch (e) { /* ignore */ } }, 200);
     return false;
 };
+
+// Second path for the same two entries. The inline onclick stays, but a blocked
+// or stripped inline handler (CSP, an extension, a botched template edit) no
+// longer leaves the entries dead - the data-role-signin attribute still opens
+// the form. The 400ms window stops a normal click from running the work twice.
+document.addEventListener('click', function (event) {
+    const target = (event.target && event.target.closest)
+        ? event.target.closest('[data-role-signin]')
+        : null;
+    if (!target) return;
+    event.preventDefault();
+    if (Date.now() - lastRoleSignInAt < 400) return;
+    window.startRoleSignIn(target.getAttribute('data-role-signin'));
+});
 
 // The chosen intent is honoured where it matches the account, and explained
 // where it does not - signing an outsider into the employee dashboard (or
@@ -821,8 +873,11 @@ function handleOAuthErrorFromUrl() {
     return true;
 }
 
-// Runs once per OAuth return, after the session and the profile exist.
-async function finishGoogleLogin(session) {
+// Runs once per OAuth return, after the session and the profile exist. This is
+// the single router for a Google (or e-mail confirmation) return: every branch
+// must end on a dashboard, and the outsider-user branch is the one that used to
+// stop after the toast, leaving the visitor on the home page.
+async function finishGoogleLogin(session, viaGoogle) {
     let intent = 'site';
     try {
         intent = sessionStorage.getItem(OAUTH_INTENT_KEY) || 'site';
@@ -830,12 +885,21 @@ async function finishGoogleLogin(session) {
         sessionStorage.removeItem(OAUTH_INTENT_KEY);
     } catch (e) { /* ignore */ }
 
+    // That marker is gone after a cross-origin redirect (nexifynova.co.uk ->
+    // www.nexifynova.co.uk), in private mode and after a reload. /admin in the
+    // address bar still means "this was an admin attempt".
+    if (intent !== 'admin' && typeof window.isAdminRoute === 'function' && window.isAdminRoute()) {
+        intent = 'admin';
+    }
+
     if (!currentUser && session && session.user) {
         await fetchUserProfile(session.user.id);
     }
 
     const role = currentUser && currentUser.role ? String(currentUser.role).toLowerCase() : 'client';
     const name = (currentUser && currentUser.name) || (session && session.user && session.user.email) || '';
+    const prefix = (viaGoogle === false) ? 'Signed in' : 'Signed in with Google';
+    const who = name ? (' as ' + name) : '';
 
     if (intent === 'admin') {
         if (role === 'admin') {
@@ -844,7 +908,7 @@ async function finishGoogleLogin(session) {
             return;
         }
         // A non-admin must not be left on /admin staring at an empty page.
-        nxToast('Signed in as ' + name + ', but this account does not have admin access.', 'error');
+        nxToast(prefix + who + ', but this account does not have admin access.', 'error');
         try {
             if (/(^|\/)admin(\.html)?$/i.test((window.location.pathname || '').replace(/\/+$/, ''))) {
                 window.history.replaceState({}, document.title, '/');
@@ -854,13 +918,23 @@ async function finishGoogleLogin(session) {
     }
 
     if (role === 'employee') {
+        nxToast(prefix + who + '. Opening your employee dashboard.', 'success');
         if (typeof window.openEmployeeDashboard === 'function') { await window.openEmployeeDashboard(); }
         return;
     }
 
     closePageModal('loginPage');
     closePageModal('registerPage');
-    nxToast('Signed in with Google as ' + name + '.', 'success');
+    closeUserDropdown();
+    nxToast(prefix + who + '. Opening your client dashboard.', 'success');
+    if (typeof window.openClientServices === 'function') {
+        await window.openClientServices();
+    } else {
+        // Client dashboard module unavailable: the profile page is the closest
+        // real page, and it is where the client dashboard is launched from.
+        openAuthPageModal('profilePage');
+        if (typeof loadProfile === 'function') loadProfile();
+    }
 }
 
 // One welcome email per account: the API is idempotent (it stores
@@ -924,6 +998,117 @@ document.addEventListener('click', async function (event) {
     }
 });
 
+// ------------------------------------------------------------
+// OAUTH / CONFIRMATION RETURN (driven by the URL, not by storage)
+// ------------------------------------------------------------
+// supabase-js normally turns `#access_token=...` into a session by itself, but
+// that is not guaranteed: a blocked initialise, an interrupted redirect or an
+// older SDK build leaves the tokens sitting in the address bar with no session,
+// which is exactly "the Google redirect does nothing". These helpers make the
+// return path explicit and independent of sessionStorage.
+function hasOAuthPendingMarker() {
+    try { return sessionStorage.getItem(OAUTH_PENDING_KEY) === '1'; } catch (e) { return false; }
+}
+
+function readOAuthTokensFromUrl() {
+    let params;
+    try { params = new URLSearchParams(String(window.location.hash || '').replace(/^#/, '')); }
+    catch (e) { return null; }
+    const accessToken = params.get('access_token');
+    if (!accessToken) return null;
+    return { access_token: accessToken, refresh_token: params.get('refresh_token') || '' };
+}
+
+// Reads the URL captured in js/supabase-config.js, because the SDK usually
+// strips the hash before this file gets to look at it.
+function detectAuthRedirect() {
+    let hash = '', search = '';
+    try {
+        const captured = window.NEXIFY_AUTH_REDIRECT || null;
+        hash = String((captured && captured.hash) || window.location.hash || '');
+        search = String((captured && captured.search) || window.location.search || '');
+    } catch (e) { return null; }
+
+    // js/password-reset.js owns the recovery link; routing it here would open a
+    // dashboard underneath the "choose a new password" form.
+    if (/type=recovery/.test(hash)) return null;
+
+    let isPkce = false;
+    try { isPkce = !!new URLSearchParams(search).get('code'); } catch (e) { isPkce = false; }
+    if (!/access_token=/.test(hash) && !isPkce) return null;
+
+    return {
+        tokens: readOAuthTokensFromUrl(),
+        // Only an OAuth return carries provider_token, which is what separates
+        // "signed in with Google" from a plain e-mail confirmation link.
+        viaGoogle: /provider_token=|provider_refresh_token=/.test(hash) || hasOAuthPendingMarker()
+    };
+}
+
+function clearAuthRedirectFromUrl() {
+    try {
+        window.NEXIFY_AUTH_REDIRECT = {
+            hash: '', search: window.location.search || '', pathname: window.location.pathname || '/'
+        };
+        if (/access_token=|refresh_token=|provider_token=/.test(window.location.hash || '')) {
+            window.history.replaceState({}, document.title, window.location.pathname + window.location.search);
+        }
+    } catch (e) { /* ignore */ }
+}
+
+// One routing pass per user, whichever path (this one or onAuthStateChange)
+// arrives first - two passes would open a dashboard twice.
+let authRedirectRoutedFor = '';
+async function handleAuthCompletion(session, viaGoogle) {
+    try {
+        if (!session || !session.user) return;
+        if (authRedirectRoutedFor === session.user.id) return;
+        authRedirectRoutedFor = session.user.id;
+        await finishGoogleLogin(session, viaGoogle);
+    } catch (err) {
+        console.error('Auth redirect routing failed:', err);
+    }
+}
+
+async function completeAuthRedirect() {
+    const info = detectAuthRedirect();
+    if (!info) return false;
+    if (!window.supabaseClient || !window.supabaseClient.auth) { clearAuthRedirectFromUrl(); return false; }
+
+    let session = null;
+    if (info.tokens) {
+        try {
+            const { data, error } = await window.supabaseClient.auth.setSession({
+                access_token: info.tokens.access_token,
+                refresh_token: info.tokens.refresh_token
+            });
+            if (error) throw error;
+            session = (data && data.session) || null;
+        } catch (err) {
+            console.warn('Could not restore the session from the URL:', err && err.message);
+        }
+    }
+    if (!session) {
+        try {
+            const { data } = await window.supabaseClient.auth.getSession();
+            session = (data && data.session) || null;
+        } catch (e) { /* ignore */ }
+    }
+
+    // The tokens are single use: drop them so a reload cannot replay them.
+    clearAuthRedirectFromUrl();
+
+    if (!session) {
+        if (info.viaGoogle) {
+            nxToast('Google sent you back, but the session could not be read. Please sign in again.', 'error');
+        }
+        return false;
+    }
+    await handleAuthCompletion(session, info.viaGoogle);
+    return true;
+}
+window.completeAuthRedirect = completeAuthRedirect;
+
 if (!window.supabaseClient) {
     // No client means no session can ever be read: release the auth gate so the
     // navbar is not left behind html.auth-loading, and say why in the console.
@@ -932,11 +1117,14 @@ if (!window.supabaseClient) {
 } else window.supabaseClient.auth.onAuthStateChange((event, session) => {
     if (session) {
         setTimeout(async () => {
-            let oauthPending = false;
-            try { oauthPending = sessionStorage.getItem(OAUTH_PENDING_KEY) === '1'; } catch (e) { /* ignore */ }
+            // The stored marker is the normal signal; the URL covers the cases
+            // where it did not survive the redirect (different origin, private
+            // mode, blocked storage).
+            const redirectInfo = detectAuthRedirect();
+            const oauthPending = hasOAuthPendingMarker() || !!(redirectInfo && redirectInfo.viaGoogle);
             await fetchUserProfile(session.user.id);
             if (oauthPending) {
-                await finishGoogleLogin(session);
+                await handleAuthCompletion(session, true);
             }
             // A confirmation link also lands here: Supabase appends the tokens to
             // the redirect target, so the session only exists once verified.
@@ -951,6 +1139,9 @@ if (!window.supabaseClient) {
 
 document.addEventListener('DOMContentLoaded', function () {
     handleOAuthErrorFromUrl();
+    // Covers a return whose tokens the SDK did not consume itself, and routes by
+    // role when the stored intent was lost on the way back.
+    completeAuthRedirect();
 });
 
 // ============================================================
@@ -1620,17 +1811,34 @@ function checkAdminHash() {
         ? window.isAdminRoute()
         : window.location.hash === '#admin';
     if (!onAdminRoute) return;
+
+    let pending = null;
     if (typeof window.ensureAdminAccess === 'function') {
-        window.ensureAdminAccess();
+        pending = window.ensureAdminAccess();
     } else if (typeof window.promptAdmin === 'function') {
-        window.promptAdmin();
+        pending = window.promptAdmin();
+    } else {
+        console.error('Admin route detected, but no admin panel script is loaded.');
+        return;
+    }
+
+    // A rejection here used to be completely silent: /admin showed an ordinary
+    // home page with no admin sign-in popup and nothing in the console.
+    if (pending && typeof pending.catch === 'function') {
+        pending.catch(function (err) {
+            console.error('Admin route check failed:', err);
+            if (typeof window.openAdminLogin === 'function') window.openAdminLogin();
+        });
     }
 }
 
 document.addEventListener('DOMContentLoaded', function() {
-    loadAndApplySettings();
-    setAuthIntent(authIntent);
-    checkAdminHash();
+    // /admin comes first and is isolated: any failure further down this handler
+    // used to leave the admin route showing an ordinary home page with no
+    // sign-in popup, which is the whole reason the visitor went to /admin.
+    try { checkAdminHash(); } catch (err) { console.error('Admin route check failed:', err); }
+    try { setAuthIntent(authIntent); } catch (err) { console.error('Could not restore the sign-in intent:', err); }
+    try { loadAndApplySettings(); } catch (err) { console.error('Could not load the site settings:', err); }
 });
 
 window.checkAdminHash = checkAdminHash;
