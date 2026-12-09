@@ -46,6 +46,17 @@ SQL editor. It adds the missing admin `UPDATE`/`INSERT` policies on
 zero rows, which is why the "Hide Testimonials" toggle never persisted) and
 restores the section that was meant to stay hidden.
 
+### One-time database fix — CRM services & offers
+Run `supabase/migrations/20261210_crm_services_offers_orders.sql` in the Supabase
+SQL editor. It creates `public.offers`, `public.services` (with `services.offer_id`)
+and `public.orders`, then adds the policies that let **admins** write while the
+public site can only read *active* rows.
+
+Until it is applied, the new **Manage Services** and **Manage Offers** admin tabs
+load but every save fails with a message naming that file — PostgREST answers
+`200 OK` with zero rows when RLS (or a missing table) swallows a write, so the
+panel reports the real cause instead of a false "Saved!".
+
 ### Routes
 * `/` – marketing site (`index.html`)
 * `/admin` – rewritten to `index.html` (the admin panel lives in the SPA)

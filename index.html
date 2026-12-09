@@ -791,6 +791,8 @@
                 <button onclick="switchTab('applications')">📄 Applications</button>
                 <button onclick="switchTab('settings')">⚙️ Site Settings</button>
                 <button onclick="switchTab('payments')">💳 Payment Settings</button>
+                <button onclick="switchTab('services')">🧾 Manage Services</button>
+                <button onclick="switchTab('offers')">🏷️ Manage Offers</button>
             </div>
 
             <!-- BLOG TAB -->
@@ -914,6 +916,46 @@
                 </div>
                 <h3 style="margin-bottom:15px;">Saved Payment Methods</h3>
                 <div id="paymentMethodsList"></div>
+            </div>
+
+            <!-- MANAGE SERVICES TAB -->
+            <div id="servicesTab" style="display:none;">
+                <div class="admin-project-form">
+                    <h3 id="serviceFormHeading">➕ Add New Service</h3>
+                    <p style="font-size:0.85rem; color:var(--text-muted); margin-bottom:15px;">Only <strong>active</strong> services are visible to clients. Link an offer to show a discount badge on the service.</p>
+                    <form id="serviceForm">
+                        <input type="hidden" id="serviceEditId" value="" />
+                        <div class="form-group"><label for="serviceName">Service Name *</label><input type="text" id="serviceName" required placeholder="e.g. E-Commerce Store Development" /></div>
+                        <div class="form-group"><label for="serviceDescription">Description</label><textarea id="serviceDescription" rows="3" placeholder="What the client gets..."></textarea></div>
+                        <div class="admin-form-grid">
+                            <div class="form-group"><label for="serviceBasePrice">Base Price (PKR) *</label><input type="number" id="serviceBasePrice" min="0" step="0.01" required placeholder="e.g. 150000" /></div>
+                            <div class="form-group"><label for="serviceOffer">Linked Offer</label><select id="serviceOffer"><option value="">— No offer —</option></select></div>
+                        </div>
+                        <label class="admin-check-row"><input type="checkbox" id="serviceActive" checked /> <span>Active — show this service to clients</span></label>
+                        <button type="submit" id="saveServiceBtn" class="btn btn-primary" style="width:100%;justify-content:center;margin-top:6px;"><i class="fas fa-save"></i> Save Service</button>
+                        <button type="button" class="btn btn-outline" onclick="resetServiceForm()" style="width:100%; margin-top:10px; justify-content:center;"><i class="fas fa-undo"></i> Reset Form</button>
+                    </form>
+                </div>
+                <h3 style="margin-bottom:15px;">All Services</h3>
+                <div id="adminServicesTableWrap" class="admin-table-wrap"></div>
+            </div>
+
+            <!-- MANAGE OFFERS TAB -->
+            <div id="offersTab" style="display:none;">
+                <div class="admin-project-form">
+                    <h3 id="offerFormHeading">➕ Add New Offer</h3>
+                    <p style="font-size:0.85rem; color:var(--text-muted); margin-bottom:15px;">Offers are the discount badges you can attach to a service, e.g. “20% OFF for the first 5 clients”.</p>
+                    <form id="offerForm">
+                        <input type="hidden" id="offerEditId" value="" />
+                        <div class="form-group"><label for="offerTitle">Offer Title *</label><input type="text" id="offerTitle" required placeholder="e.g. Launch Discount" /></div>
+                        <div class="form-group"><label for="offerDiscountText">Discount Text</label><input type="text" id="offerDiscountText" placeholder="e.g. 20% OFF for the first 5 clients" /></div>
+                        <label class="admin-check-row"><input type="checkbox" id="offerActive" checked /> <span>Active — show this offer to clients</span></label>
+                        <button type="submit" id="saveOfferBtn" class="btn btn-primary" style="width:100%;justify-content:center;margin-top:6px;"><i class="fas fa-save"></i> Save Offer</button>
+                        <button type="button" class="btn btn-outline" onclick="resetOfferForm()" style="width:100%; margin-top:10px; justify-content:center;"><i class="fas fa-undo"></i> Reset Form</button>
+                    </form>
+                </div>
+                <h3 style="margin-bottom:15px;">All Offers</h3>
+                <div id="adminOffersTableWrap" class="admin-table-wrap"></div>
             </div>
         </div>
     </div>

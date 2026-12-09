@@ -74,6 +74,8 @@ window.openAdminPanel = async function () {
     loadApplications();
     loadSettings();
     loadPaymentMethods();
+    loadAdminOffers();
+    loadAdminServices();
     buildNavControlList();
 };
 
@@ -118,7 +120,7 @@ window.switchTab = function (tab) {
     const allTabIds = [
         'blogTab', 'projectsTab', 'jobsTab', 'employeesTab', 
         'messagesTab', 'clientsTab', 'applicationsTab', 
-        'settingsTab', 'paymentsTab'
+        'settingsTab', 'paymentsTab', 'servicesTab', 'offersTab'
     ];
     allTabIds.forEach(id => {
         const el = document.getElementById(id);
@@ -129,7 +131,8 @@ window.switchTab = function (tab) {
         blog: 'blogTab', projects: 'projectsTab', jobs: 'jobsTab',
         employees: 'employeesTab', messages: 'messagesTab',
         clients: 'clientsTab', applications: 'applicationsTab',
-        settings: 'settingsTab', payments: 'paymentsTab'
+        settings: 'settingsTab', payments: 'paymentsTab',
+        services: 'servicesTab', offers: 'offersTab'
     };
     const target = document.getElementById(map[tab]);
     if (target) target.style.display = 'block';
@@ -1386,5 +1389,370 @@ window.deletePaymentMethod = async function (id) {
     if (error) { alert('Error: ' + error.message); return; }
     loadPaymentMethods();
 };
+
+/* ---------- MANAGE OFFERS ---------- */
+
+async function loadAdminOffers() {
+    const wrap = document.getElementById('adminOffersTableWrap');
+    if (!wrap) return;
+    wrap.innerHTML = crmTableMessage('Loading offers…');
+    const { data, error } = await fetchCrmOffers();
+    if (error) {
+        wrap.innerHTML = crmTableMessage(
+            `${escapeAdminHtml(error.message || 'Could not load offers.')}<br><small>If the table does not exist yet, run ${escapeAdminHtml(CRM_MIGRATION_FILE)} in the Supabase SQL Editor.</small>`,
+            true
+        );
+        return;
+    }
+    renderCrmOfferOptions(data);
+    if (!data.length) {
+        wrap.innerHTML = crmTableMessage('No offers yet. Create your first offer above.');
+        return;
+    }
+    wrap.innerHTML = `
+        <table class="admin-table">
+            <thead>
+                <tr>
+                    <th>Offer Title</th>
+                    <th>Discount Text</th>
+                    <th>Status</th>
+                    <th>Created</th>
+                    <th style="text-align:right;">Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                ${data.map(o => `
+                    <tr>
+                        <td class="cell-title">${escapeAdminHtml(o.title || 'Untitled offer')}</td>
+                        <td class="cell-muted">${escapeAdminHtml(o.discount_text || '—')}</td>
+                        <td>${crmStatusPill(o.is_active)}</td>
+                        <td class="cell-muted">${crmDate(o.created_at)}</td>
+                        <td>
+                            <div class="cell-actions">
+                                <button class="icon-btn toggle-btn" title="${o.is_active ? 'Hide' : 'Show'} this offer" onclick="toggleAdminOffer('${escapeAdminHtml(o.id)}', ${o.is_active ? 'false' : 'true'})"><i class="fas fa-${o.is_active ? 'eye-slash' : 'eye'}"></i></button>
+                                <button class="icon-btn edit-btn" title="Edit" onclick="editAdminOffer('${escapeAdminHtml(o.id)}')"><i class="fas fa-pen"></i></button>
+                                <button class="icon-btn delete-btn" title="Delete" onclick="deleteAdminOffer('${escapeAdminHtml(o.id)}')"><i class="fas fa-trash"></i></button>
+                            </div>
+                        </td>
+                    </tr>
+                `).join('')}
+            </tbody>
+        </table>`;
+}
+
+window.resetOfferForm = function () {
+    const form = document.getElementById('offerForm');
+    if (form) form.reset();
+    const editId = document.getElementById('offerEditId');
+    if (editId) editId.value = '';
+    const active = document.getElementById('offerActive');
+    if (active) active.checked = true;
+    const heading = document.getElementById('offerFormHeading');
+    if (heading) heading.textContent = '➕ Add New Offer';
+};
+
+const offerForm = document.getElementById('offerForm');
+if (offerForm) {
+    offerForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const btn = document.getElementById('saveOfferBtn');
+        const originalText = btn ? btn.innerHTML : '';
+        const editId = document.getElementById('offerEditId').value;
+        const payload = {
+            title: document.getElementById('offerTitle').value.trim(),
+            discount_text: document.getElementById('offerDiscountText').value.trim() || null,
+            is_active: document.getElementById('offerActive').checked
+        };
+        if (!payload.title) { alert('Please enter an offer title.'); return; }
+        if (btn) { btn.disabled = true; btn.innerHTML = 'Saving...'; }
+        try {
+            const query = editId
+                ? window.supabaseClient.from('offers').update(payload).eq('id', editId).select('id')
+                : window.supabaseClient.from('offers').insert([payload]).select('id');
+            const { data, error } = await query;
+            const failure = crmWriteError(error, data, 'offers');
+            if (failure) throw failure;
+            alert(editId ? '✅ Offer updated!' : '✅ Offer created!');
+            window.resetOfferForm();
+            await loadAdminOffers();
+            loadAdminServices(); // service rows show the offer name
+        } catch (err) {
+            alert('Error: ' + (err.message || err));
+        } finally {
+            if (btn) { btn.disabled = false; btn.innerHTML = originalText; }
+        }
+    });
+}
+
+window.editAdminOffer = function (id) {
+    const offer = (crmOffersCache || []).find(o => o.id === id);
+    if (!offer) return;
+    document.getElementById('offerEditId').value = offer.id;
+    document.getElementById('offerTitle').value = offer.title || '';
+    document.getElementById('offerDiscountText').value = offer.discount_text || '';
+    document.getElementById('offerActive').checked = !!offer.is_active;
+    document.getElementById('offerFormHeading').textContent = '✏️ Edit Offer';
+    const form = document.getElementById('offerForm');
+    if (form && form.scrollIntoView) form.scrollIntoView({ behavior: 'smooth', block: 'center' });
+};
+
+window.toggleAdminOffer = async function (id, makeActive) {
+    const { data, error } = await window.supabaseClient.from('offers')
+        .update({ is_active: makeActive }).eq('id', id).select('id');
+    const failure = crmWriteError(error, data, 'offers');
+    if (failure) { alert('Error: ' + failure.message); return; }
+    await loadAdminOffers();
+    loadAdminServices();
+};
+
+window.deleteAdminOffer = async function (id) {
+    if (!confirm('Delete this offer? Services linked to it keep working, they just lose the badge.')) return;
+    const { data, error } = await window.supabaseClient.from('offers').delete().eq('id', id).select('id');
+    const failure = crmWriteError(error, data, 'offers');
+    if (failure) { alert('Error: ' + failure.message); return; }
+    const editId = document.getElementById('offerEditId');
+    if (editId && editId.value === id) window.resetOfferForm();
+    await loadAdminOffers();
+    loadAdminServices();
+};
+
+/* ---------- MANAGE SERVICES ---------- */
+
+async function loadAdminServices() {
+    const wrap = document.getElementById('adminServicesTableWrap');
+    if (!wrap) return;
+    wrap.innerHTML = crmTableMessage('Loading services…');
+    const { data: offers } = await fetchCrmOffers();
+    renderCrmOfferOptions(offers);
+    const { data, error } = await window.supabaseClient
+        .from('services')
+        .select('*')
+        .order('created_at', { ascending: false });
+    if (error) {
+        wrap.innerHTML = crmTableMessage(
+            `${escapeAdminHtml(error.message || 'Could not load services.')}<br><small>If the table does not exist yet, run ${escapeAdminHtml(CRM_MIGRATION_FILE)} in the Supabase SQL Editor.</small>`,
+            true
+        );
+        return;
+    }
+    crmServicesCache = data || [];
+    if (!crmServicesCache.length) {
+        wrap.innerHTML = crmTableMessage('No services yet. Add your first service above.');
+        return;
+    }
+    const offerById = {};
+    (offers || []).forEach(o => { offerById[o.id] = o; });
+    wrap.innerHTML = `
+        <table class="admin-table">
+            <thead>
+                <tr>
+                    <th>Service</th>
+                    <th>Base Price</th>
+                    <th>Offer</th>
+                    <th>Status</th>
+                    <th>Created</th>
+                    <th style="text-align:right;">Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                ${crmServicesCache.map(s => {
+                    const offer = s.offer_id ? offerById[s.offer_id] : null;
+                    const offerCell = offer
+                        ? `<span class="cell-title">${escapeAdminHtml(offer.title || 'Untitled offer')}</span>${offer.discount_text ? `<br><span class="cell-muted">${escapeAdminHtml(offer.discount_text)}</span>` : ''}${offer.is_active ? '' : '<br><span class="cell-muted">(inactive)</span>'}`
+                        : '<span class="cell-muted">—</span>';
+                    return `
+                    <tr>
+                        <td>
+                            <span class="cell-title">${escapeAdminHtml(s.name || 'Untitled service')}</span>
+                            ${s.description ? `<span class="cell-muted cell-desc" title="${escapeAdminHtml(s.description)}">${escapeAdminHtml(s.description)}</span>` : ''}
+                        </td>
+                        <td class="cell-price">${crmMoney(s.base_price)}</td>
+                        <td>${offerCell}</td>
+                        <td>${crmStatusPill(s.is_active)}</td>
+                        <td class="cell-muted">${crmDate(s.created_at)}</td>
+                        <td>
+                            <div class="cell-actions">
+                                <button class="icon-btn toggle-btn" title="${s.is_active ? 'Hide' : 'Show'} this service" onclick="toggleAdminService('${escapeAdminHtml(s.id)}', ${s.is_active ? 'false' : 'true'})"><i class="fas fa-${s.is_active ? 'eye-slash' : 'eye'}"></i></button>
+                                <button class="icon-btn edit-btn" title="Edit" onclick="editAdminService('${escapeAdminHtml(s.id)}')"><i class="fas fa-pen"></i></button>
+                                <button class="icon-btn delete-btn" title="Delete" onclick="deleteAdminService('${escapeAdminHtml(s.id)}')"><i class="fas fa-trash"></i></button>
+                            </div>
+                        </td>
+                    </tr>`;
+                }).join('')}
+            </tbody>
+        </table>`;
+}
+
+window.resetServiceForm = function () {
+    const form = document.getElementById('serviceForm');
+    if (form) form.reset();
+    const editId = document.getElementById('serviceEditId');
+    if (editId) editId.value = '';
+    const active = document.getElementById('serviceActive');
+    if (active) active.checked = true;
+    const heading = document.getElementById('serviceFormHeading');
+    if (heading) heading.textContent = '➕ Add New Service';
+    renderCrmOfferOptions(crmOffersCache);
+};
+
+const serviceForm = document.getElementById('serviceForm');
+if (serviceForm) {
+    serviceForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const btn = document.getElementById('saveServiceBtn');
+        const originalText = btn ? btn.innerHTML : '';
+        const editId = document.getElementById('serviceEditId').value;
+        const priceValue = document.getElementById('serviceBasePrice').value;
+        const payload = {
+            name: document.getElementById('serviceName').value.trim(),
+            description: document.getElementById('serviceDescription').value.trim() || null,
+            base_price: priceValue === '' ? 0 : Number(priceValue),
+            offer_id: document.getElementById('serviceOffer').value || null,
+            is_active: document.getElementById('serviceActive').checked
+        };
+        if (!payload.name) { alert('Please enter a service name.'); return; }
+        if (!isFinite(payload.base_price) || payload.base_price < 0) {
+            alert('Base price must be a number of 0 or more.');
+            return;
+        }
+        if (btn) { btn.disabled = true; btn.innerHTML = 'Saving...'; }
+        try {
+            const query = editId
+                ? window.supabaseClient.from('services').update(payload).eq('id', editId).select('id')
+                : window.supabaseClient.from('services').insert([payload]).select('id');
+            const { data, error } = await query;
+            const failure = crmWriteError(error, data, 'services');
+            if (failure) throw failure;
+            alert(editId ? '✅ Service updated!' : '✅ Service created!');
+            window.resetServiceForm();
+            await loadAdminServices();
+            loadAdminOffers(); // keep the offer dropdown in sync
+        } catch (err) {
+            alert('Error: ' + (err.message || err));
+        } finally {
+            if (btn) { btn.disabled = false; btn.innerHTML = originalText; }
+        }
+    });
+}
+
+window.editAdminService = function (id) {
+    const service = (crmServicesCache || []).find(s => s.id === id);
+    if (!service) return;
+    document.getElementById('serviceEditId').value = service.id;
+    document.getElementById('serviceName').value = service.name || '';
+    document.getElementById('serviceDescription').value = service.description || '';
+    document.getElementById('serviceBasePrice').value =
+        (service.base_price === null || service.base_price === undefined) ? '' : service.base_price;
+    renderCrmOfferOptions(crmOffersCache, service.offer_id || null);
+    document.getElementById('serviceActive').checked = !!service.is_active;
+    document.getElementById('serviceFormHeading').textContent = '✏️ Edit Service';
+    const form = document.getElementById('serviceForm');
+    if (form && form.scrollIntoView) form.scrollIntoView({ behavior: 'smooth', block: 'center' });
+};
+
+window.toggleAdminService = async function (id, makeActive) {
+    const { data, error } = await window.supabaseClient.from('services')
+        .update({ is_active: makeActive }).eq('id', id).select('id');
+    const failure = crmWriteError(error, data, 'services');
+    if (failure) { alert('Error: ' + failure.message); return; }
+    await loadAdminServices();
+};
+
+window.deleteAdminService = async function (id) {
+    if (!confirm('Delete this service? Existing orders keep their history — the service link is just cleared.')) return;
+    const { data, error } = await window.supabaseClient.from('services').delete().eq('id', id).select('id');
+    const failure = crmWriteError(error, data, 'services');
+    if (failure) { alert('Error: ' + failure.message); return; }
+    const editId = document.getElementById('serviceEditId');
+    if (editId && editId.value === id) window.resetServiceForm();
+    await loadAdminServices();
+};
+
+/* ============================================================
+   CRM — MANAGE SERVICES & MANAGE OFFERS (phase 1)
+   Tables: public.offers / public.services
+   SQL:    supabase/migrations/20261210_crm_services_offers_orders.sql
+   ============================================================ */
+
+const CRM_MIGRATION_FILE = 'supabase/migrations/20261210_crm_services_offers_orders.sql';
+let crmOffersCache = [];
+let crmServicesCache = [];
+
+function escapeAdminHtml(value) {
+    return String(value === null || value === undefined ? '' : value)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function crmMoney(value) {
+    const num = Number(value);
+    if (!isFinite(num)) return '—';
+    return 'PKR ' + num.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+}
+
+function crmDate(value) {
+    if (!value) return '—';
+    const d = new Date(value);
+    return isNaN(d.getTime()) ? '—' : d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+
+function crmStatusPill(isActive) {
+    return isActive
+        ? '<span class="admin-status-pill on"><i class="fas fa-check"></i> Active</span>'
+        : '<span class="admin-status-pill off"><i class="fas fa-eye-slash"></i> Hidden</span>';
+}
+
+function crmTableMessage(text, isError) {
+    return `<p class="admin-table-empty${isError ? ' admin-table-error' : ''}">${text}</p>`;
+}
+
+// PostgREST answers "200 OK" with zero rows when RLS filters a write.
+// Treat that as a configuration error instead of a false "Saved!" message.
+function crmWriteError(error, rows, table) {
+    const message = (error && error.message) || '';
+    if (error) {
+        if (error.code === '42P01' || /does not exist/i.test(message)) {
+            return new Error(`The "${table}" table does not exist yet. Run ${CRM_MIGRATION_FILE} in the Supabase SQL Editor.`);
+        }
+        return error;
+    }
+    if (!rows || rows.length === 0) {
+        return new Error(`Nothing was saved — the "${table}" row level security policies are blocking this account. Run ${CRM_MIGRATION_FILE} in the Supabase SQL Editor and make sure this user's profiles.role is "admin".`);
+    }
+    return null;
+}
+
+async function fetchCrmOffers() {
+    const { data, error } = await window.supabaseClient
+        .from('offers')
+        .select('*')
+        .order('created_at', { ascending: false });
+    if (error) {
+        console.error('Offers load failed:', error);
+        return { data: crmOffersCache, error };
+    }
+    crmOffersCache = data || [];
+    return { data: crmOffersCache, error: null };
+}
+
+// Only active offers are selectable, plus the offer a service is already
+// linked to (so editing a service never silently drops an inactive offer).
+function renderCrmOfferOptions(offers, includeId) {
+    const select = document.getElementById('serviceOffer');
+    if (!select) return;
+    const previous = select.value;
+    const usable = (offers || []).filter(o => o.is_active || o.id === includeId);
+    select.innerHTML = '<option value="">— No offer —</option>' + usable.map(o =>
+        `<option value="${escapeAdminHtml(o.id)}">${escapeAdminHtml(o.title || 'Untitled offer')}${o.is_active ? '' : ' (inactive)'}</option>`
+    ).join('');
+    const wanted = includeId || previous;
+    if (wanted && Array.prototype.some.call(select.options, opt => opt.value === wanted)) {
+        select.value = wanted;
+    }
+}
+
 
 console.log('✅ admin.js loaded successfully (Full Version with Fixes).');
