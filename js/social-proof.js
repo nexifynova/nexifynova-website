@@ -170,6 +170,17 @@
         return !!(admin && admin.style.display === 'block');
     }
 
+    // Any open page-modal (services, profile, admin …) covers the screen, so the
+    // widget stays out of the way instead of floating above the dialog.
+    function uiBlocked() {
+        if (adminIsOpen()) return true;
+        var modals = document.querySelectorAll('.page-modal');
+        for (var i = 0; i < modals.length; i += 1) {
+            if (modals[i].style.display === 'block') return true;
+        }
+        return false;
+    }
+
     function build() {
         if (widget) return;
         widget = document.createElement('aside');
@@ -222,7 +233,7 @@
     }
 
     function show() {
-        if (!widget || isHiddenByUser() || adminIsOpen()) return;
+        if (!widget || isHiddenByUser() || uiBlocked()) return;
         render();
         widget.hidden = false;
         // Restart the entrance animation.
