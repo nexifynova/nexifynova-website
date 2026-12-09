@@ -73,7 +73,8 @@ The project already had `public.inquiries` from the old contact form
 place** instead of skipping it: `user_id`, `service_id` and `status` are added,
 old rows keep their data and start as `pending`, and the admin table falls back
 to the stored `name` / `email` for those rows ("No account linked" when both are
-empty).
+empty). The file also revokes anonymous access to the table, because the live
+contact form writes to `public.messages` — nothing else uses it.
 
 
 Until it is applied, the storefront still lists the active services, but sending

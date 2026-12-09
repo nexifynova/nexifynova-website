@@ -146,7 +146,28 @@ grant all on public.inquiries to service_role;
 -- 5. Row level security.
 alter table public.inquiries enable row level security;
 
--- 5a. A client may create an inquiry only for themselves.
+-- 5a. The legacy contact form may have left permissive anon policies on this
+--     table. Client inquiries are private, so every policy that targets the
+--     anon role is dropped before the private policies are created (the live
+--     contact form writes to public.messages, not here).
+do $$
+declare
+    pol record;
+begin
+    for pol in
+        select policyname
+        from pg_policies
+        where schemaname = 'public'
+          and tablename = 'inquiries'
+          and 'anon' = any (roles)
+    loop
+        execute format('drop policy if exists %I on public.inquiries', pol.policyname);
+    end loop;
+end $$;
+
+revoke all on public.inquiries from anon;
+
+-- 5b. A client may create an inquiry only for themselves.
 drop policy if exists inquiries_insert_own on public.inquiries;
 create policy inquiries_insert_own
     on public.inquiries
@@ -154,7 +175,7 @@ create policy inquiries_insert_own
     to authenticated
     with check (auth.uid() = user_id);
 
--- 5b. A client may read only their own inquiries.
+-- 5c. A client may read only their own inquiries.
 drop policy if exists inquiries_select_own on public.inquiries;
 create policy inquiries_select_own
     on public.inquiries
@@ -162,7 +183,7 @@ create policy inquiries_select_own
     to authenticated
     using (auth.uid() = user_id);
 
--- 5c. Admins read and update EVERY inquiry ("Orders From Outsider" tab).
+-- 5d. Admins read and update EVERY inquiry ("Orders From Outsider" tab).
 drop policy if exists inquiries_admin_all on public.inquiries;
 create policy inquiries_admin_all
     on public.inquiries
