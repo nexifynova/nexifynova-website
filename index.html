@@ -757,6 +757,40 @@
     <!-- ADMIN PAGE (Main) -->
     <div id="adminPage" class="page-modal">
         <button class="modal-close-btn" onclick="closePageModal('adminPage'); logoutAdmin();">&times;</button>
+
+        <!-- FIXED ADMIN RAIL + NOTIFICATION BELL (CRM phase 4) -->
+        <aside class="admin-rail" id="adminRail" aria-label="Admin quick navigation">
+            <div class="admin-rail-logo">NN</div>
+            <button type="button" class="admin-rail-item" onclick="adminRailJump('blog')" title="Blog Posts"><i class="fas fa-blog"></i><span>Blog</span></button>
+            <button type="button" class="admin-rail-item" onclick="adminRailJump('projects')" title="Projects"><i class="fas fa-cubes"></i><span>Projects</span></button>
+            <button type="button" class="admin-rail-item" onclick="adminRailJump('services')" title="Manage Services"><i class="fas fa-tags"></i><span>Services</span></button>
+            <button type="button" class="admin-rail-item" onclick="adminRailJump('offers')" title="Manage Offers"><i class="fas fa-percent"></i><span>Offers</span></button>
+            <button type="button" class="admin-rail-item" onclick="adminRailJump('inquiries')" title="Orders From Outsider"><i class="fas fa-paper-plane"></i><span>Inbox</span></button>
+            <button type="button" class="admin-rail-item" onclick="adminRailJump('orders')" title="Confirmed Orders"><i class="fas fa-box-open"></i><span>Orders</span></button>
+            <button type="button" class="admin-rail-item" onclick="adminRailJump('revenue')" title="Revenue"><i class="fas fa-chart-line"></i><span>Revenue</span></button>
+            <button type="button" class="admin-rail-item" onclick="adminRailJump('settings')" title="Site Settings"><i class="fas fa-cog"></i><span>Settings</span></button>
+            <button type="button" class="admin-rail-item admin-rail-bell" id="adminBellBtn" onclick="toggleAdminNotifications()" title="Notifications">
+                <i class="fas fa-bell" id="adminBellIcon"></i><span>Alerts</span>
+                <span class="admin-bell-badge" id="adminBellBadge" hidden>0</span>
+            </button>
+        </aside>
+
+        <div class="admin-ticker" id="adminTicker" hidden>
+            <div class="admin-ticker-label"><i class="fas fa-bolt"></i> LIVE</div>
+            <div class="admin-ticker-viewport"><div class="admin-ticker-track" id="adminTickerTrack"></div></div>
+        </div>
+
+        <div class="admin-notify-panel" id="adminNotifyPanel" hidden>
+            <div class="admin-notify-head">
+                <h4><i class="fas fa-bell"></i> Notifications</h4>
+                <div>
+                    <button type="button" class="btn btn-outline btn-sm" onclick="markAllNotificationsRead()">Mark all read</button>
+                    <button type="button" class="admin-notify-close" onclick="toggleAdminNotifications(false)" aria-label="Close notifications">&times;</button>
+                </div>
+            </div>
+            <div class="admin-notify-list" id="adminNotifyList"></div>
+        </div>
+
         <nav class="navbar" style="position:relative;background:var(--bg-secondary);border-bottom:1px solid var(--border-subtle);">
             <div class="container">
                 <a href="#" class="logo-wrapper" onclick="closePageModal('adminPage'); logoutAdmin(); scrollToTop();"><img src="https://i.ibb.co/6GdkxBh/Chat-GPT-Image-Sep-1-2026-10-26-24-AM.png" alt="Nexify Nova Logo" class="logo-img" /><div><div class="brand-name">NEXIFY <span>NOVA</span></div><div class="brand-tagline">Digital Business Solutions</div></div></a>
@@ -936,6 +970,17 @@
                             <div class="form-group"><label for="serviceBasePrice">Base Price (PKR) *</label><input type="number" id="serviceBasePrice" min="0" step="0.01" required placeholder="e.g. 150000" /></div>
                             <div class="form-group"><label for="serviceOffer">Linked Offer</label><select id="serviceOffer"><option value="">— No offer —</option></select></div>
                         </div>
+                        <label class="admin-check-row"><input type="checkbox" id="serviceDiscountAllPlans" /> <span>Apply the linked offer's discount to <strong>all installment plans</strong> as well (unticked = discount on the one-time price only)</span></label>
+
+                        <div class="crm-plans-editor">
+                            <div class="crm-plans-head">
+                                <h4><i class="fas fa-layer-group"></i> Installment Plans (optional)</h4>
+                                <button type="button" class="btn btn-outline btn-sm" onclick="addPlanRow()"><i class="fas fa-plus"></i> Add Plan</button>
+                            </div>
+                            <p class="crm-plans-hint">Example: <em>3 Months Easy Plan</em> — down payment 50,000 + 33,333/month × 3 = 150,000 total. Leave empty to offer the one-time price only.</p>
+                            <div id="servicePlanRows" class="crm-plan-rows"></div>
+                        </div>
+
                         <label class="admin-check-row"><input type="checkbox" id="serviceActive" checked /> <span>Active — show this service to clients</span></label>
                         <button type="submit" id="saveServiceBtn" class="btn btn-primary" style="width:100%;justify-content:center;margin-top:6px;"><i class="fas fa-save"></i> Save Service</button>
                         <button type="button" class="btn btn-outline" onclick="resetServiceForm()" style="width:100%; margin-top:10px; justify-content:center;"><i class="fas fa-undo"></i> Reset Form</button>
@@ -1385,6 +1430,14 @@
         </div>
     </div>
 
+    <!-- FULL-SCREEN OFFER PAGE (dark + gold, CRM phase 4) -->
+    <div id="offerPage" class="page-modal offer-page" style="z-index: 2550;">
+        <button class="modal-close-btn" onclick="closePageModal('offerPage')" aria-label="Close offer page">&times;</button>
+        <div class="offer-page-inner">
+            <div id="offerPageBody"></div>
+        </div>
+    </div>
+
     <!-- INQUIRY / ORDER FORM MODAL (CRM phase 2) -->
     <div id="inquiryModal" class="page-modal" style="z-index: 2600;">
         <button class="modal-close-btn" onclick="closePageModal('inquiryModal')">&times;</button>
@@ -1399,6 +1452,13 @@
                         <div class="form-group"><label for="inquiryServicePrice">Base Price</label><input type="text" id="inquiryServicePrice" class="inquiry-readonly" readonly /></div>
                         <div class="form-group"><label for="inquiryServiceOffer">Attached Offer</label><input type="text" id="inquiryServiceOffer" class="inquiry-readonly" readonly /></div>
                     </div>
+                    <div class="form-group">
+                        <label for="inquiryPlanSelect">Payment Plan</label>
+                        <select id="inquiryPlanSelect" onchange="updateInquiryPlanSummary()">
+                            <option value="">One-time payment</option>
+                        </select>
+                    </div>
+                    <div class="inquiry-plan-summary" id="inquiryPlanSummary" aria-live="polite"></div>
                     <div class="form-group"><label for="inquiryMessage">Your Message *</label><textarea id="inquiryMessage" rows="6" required placeholder="e.g. We run a retail store in London with 2 branches. We need stock, sales and cash flow in one dashboard."></textarea></div>
                     <button type="submit" id="inquirySubmitBtn" class="btn btn-primary" style="width:100%;justify-content:center;"><i class="fas fa-paper-plane"></i> Send Inquiry</button>
                     <button type="button" class="btn btn-outline" onclick="closePageModal('inquiryModal')" style="width:100%; justify-content:center; margin-top:10px;"><i class="fas fa-times"></i> Cancel</button>
@@ -1459,6 +1519,7 @@
     <script src="js/site-settings.js"></script>
     <script src="js/main.js"></script>
     <script src="js/admin.js"></script>
+    <script src="js/social-proof.js"></script>
     <script src="js/password-reset.js"></script>
 </body>
 </html>
