@@ -207,6 +207,31 @@ The file also repairs the live `site_settings` row (it still carried
 `hidden_sections = ["testimonials"]`, which is why the Testimonials **link** kept
 disappearing even after the section was switched back on).
 
+### Navbar buttons and homepage sections — one contract
+
+`public.site_settings` keeps two independent jsonb arrays and **both** are
+honoured by `js/site-settings.js`:
+
+| Column | Holds | Effect on the homepage |
+| --- | --- | --- |
+| `nav_items` | the navbar ids that are **hidden** | that `<li id="nav-…">` stays hidden |
+| `hidden_sections` | the section keys that are **hidden** (`testimonials`, `showcase`) | `[data-section-key]` is hidden, and its link is hidden too (`SECTION_NAV_MAP`) |
+
+In the admin panel **every checkbox means "tick = show"**. The old rows said
+"tick to hide" while the section switches right below them said "tick to show",
+so unticking "Testimonials" meant two opposite things, the renderer picked one
+of them, and the tick jumped back to checked right after a *successful* save.
+Now:
+
+* unticking a navbar row stores that id in `nav_items`;
+* unticking a section stores its key in `hidden_sections` **and** hides its
+  navbar row (greyed out, `data-section-off="1"`), because a link cannot scroll
+  to a hidden section; ticking the section back on restores the button;
+* `saveSiteSettings()` re-renders every control from the row the API read back
+  and verified (`renderSettingsControls`), and `loadSettings()` refuses to
+  overwrite controls while they are dirty — so neither the save alert nor a tab
+  switch can undo what the admin just saved.
+
 The same change ships five UI pieces:
 
 * **Smart pricing** — `parseOfferPercent()` reads the percentage out of

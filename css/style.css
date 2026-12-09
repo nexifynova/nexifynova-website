@@ -988,6 +988,16 @@ body.light-mode .page-modal .modal-close-btn { background: rgba(245, 245, 240, 0
     padding: 24px 28px; border-radius: var(--radius-md); margin-bottom: 24px; transition: background 0.4s ease;
 }
 .admin-project-form h3 { font-size: 1.2rem; font-weight: 700; margin-bottom: 16px; transition: color 0.4s ease; }
+/* Navbar-button rows in the admin settings panel. A button whose section is
+   switched off is greyed out and unticked, so the two controls can never
+   contradict each other (the old panel ticked "Hide" while the section
+   switches ticked "Show", which made the Testimonials box jump back). */
+.nav-item-row { transition: opacity 0.25s ease, border-color 0.25s ease; }
+.nav-item-row .nav-row-note { white-space: nowrap; }
+.nav-item-row input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent-gold); cursor: pointer; }
+.nav-item-row input[type="checkbox"]:disabled { cursor: not-allowed; }
+.nav-item-row.nav-row-section-off { opacity: 0.55; border-style: dashed !important; }
+.nav-item-row.nav-row-section-off .nav-row-note { color: var(--text-muted); font-style: italic; }
 .file-input-wrapper { position: relative; margin-bottom: 14px; }
 .file-input-wrapper input[type="file"] { position: absolute; inset: 0; opacity: 0; cursor: none; }
 .file-input-wrapper .file-label {

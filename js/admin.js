@@ -79,7 +79,11 @@ window.openAdminPanel = async function () {
     loadAdminInquiries();
     loadAdminOrders();
     loadAdminRevenue();
-    buildNavControlList();
+    // The Settings tab draws the navbar list itself (loadSettings); this is
+    // only the first-paint fallback for when that read failed.
+    if (!settingsControlsDirty && !document.querySelector('#navControlList .nav-item-row')) {
+        buildNavControlList();
+    }
     // Bell + ticker + voice alerts (public.notify_events).
     startAdminNotifications();
 };
@@ -1025,34 +1029,190 @@ async function loadApplications() {
     `).join('');
 }
 
+// Postgres returns a jsonb column as a real array, but a text column (or an old
+// localStorage snapshot) hands back the JSON *string*. Normalising both shapes
+// here keeps a comparison from failing on formatting alone — a mismatch used to
+// abort the save before the controls were re-rendered, which is what left the
+// "Testimonials" box looking like it had reverted on its own.
+function toIdList(value) {
+    if (Array.isArray(value)) return value.filter(v => typeof v === 'string');
+    if (typeof value === 'string') {
+        const raw = value.trim();
+        if (!raw) return [];
+        try {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) return toIdList(parsed);
+        } catch (e) { /* not JSON — fall through to the CSV form */ }
+        return raw.replace(/^[{\[]|[}\]]$/g, '').split(',')
+            .map(v => v.replace(/["'\s]/g, ''))
+            .filter(Boolean);
+    }
+    return [];
+}
+
 // Order-insensitive comparison: Postgres may return the array in a different
 // order than the one we sent, which used to trigger a false "nothing was
 // saved" error even though the row was updated.
 function sameList(a, b) {
-    const left = Array.isArray(a) ? a.slice() : [];
-    const right = Array.isArray(b) ? b.slice() : [];
+    const left = toIdList(a);
+    const right = toIdList(b);
     if (left.length !== right.length) return false;
     left.sort();
     right.sort();
     return left.every((value, index) => value === right[index]);
 }
 
+// ============================================================
+// SITE-SETTINGS CONTROLS — ONE POLARITY, ONE RENDERER
+// ------------------------------------------------------------
+// The panel used to mix two opposite meanings inside the same block: the
+// navbar rows were "tick to HIDE" (`nav_items` held the hidden links) while
+// the section switches were "tick to SHOW" (`hidden_sections` held the hidden
+// sections). Unticking "Testimonials" therefore meant two different things,
+// and the renderer picked one of them — so the box jumped back to its old
+// state right after a successful save.
+//
+// Now EVERY control means "tick = show":
+//   `nav_items`       still stores the HIDDEN navbar ids   (same DB contract)
+//   `hidden_sections` still stores the HIDDEN sections
+// and both are re-rendered from the row the database verified.
+// ============================================================
+const SETTINGS_NAV_ITEMS = [
+    { id: 'nav-home', label: 'Home' },
+    { id: 'nav-ceo', label: 'CEO' },
+    { id: 'nav-vision', label: 'Vision' },
+    { id: 'nav-team', label: 'Team' },
+    { id: 'nav-career', label: 'Careers' },
+    { id: 'nav-emp-register', label: 'Join as Employee' },
+    { id: 'nav-admin', label: 'Admin' },
+    { id: 'nav-contact', label: 'Contact' },
+    { id: 'nav-services', label: 'Services' },
+    { id: 'nav-showcase', label: 'Solutions' },
+    { id: 'nav-projects', label: 'Projects' },
+    { id: 'nav-testimonials', label: 'Testimonials' },
+    { id: 'nav-blog', label: 'Blog' }
+];
+const SETTINGS_SECTION_NAV = { testimonials: 'nav-testimonials', showcase: 'nav-showcase' };
+
+// True while the admin has unticked something that is not saved yet, so a
+// stray reload (panel reopen, tab switch, alert dismissal) can never throw
+// the edits away.
+let settingsControlsDirty = false;
+
+function sectionNavId(section) {
+    return SETTINGS_SECTION_NAV[section] || null;
+}
+
+function sectionOfNavId(navId) {
+    const sections = Object.keys(SETTINGS_SECTION_NAV);
+    for (let i = 0; i < sections.length; i += 1) {
+        if (SETTINGS_SECTION_NAV[sections[i]] === navId) return sections[i];
+    }
+    return null;
+}
+
+// The sections the admin currently has switched OFF in the panel.
+function currentHiddenSections() {
+    const hidden = [];
+    const tT = document.getElementById('toggleTestimonials');
+    const tS = document.getElementById('toggleShowcase');
+    if (tT && tT.checked === false) hidden.push('testimonials');
+    if (tS && tS.checked === false) hidden.push('showcase');
+    return hidden;
+}
+
+window.markSettingsDirty = function () { settingsControlsDirty = true; };
+
+// Any edit inside the Settings tab (text fields, selects, checkboxes) counts as
+// unsaved work, so a background reload of the row cannot undo it. Programmatic
+// changes made by renderSettingsControls() do not fire these events.
+['input', 'change'].forEach(function (type) {
+    document.addEventListener(type, function (event) {
+        const target = event.target;
+        if (target && typeof target.closest === 'function' && target.closest('#settingsTab')) {
+            settingsControlsDirty = true;
+        }
+    }, true);
+});
+
+// A section that is switched off cannot have a navbar button pointing at it,
+// so its row is unticked + greyed out here (and restored when the section
+// comes back). This is what keeps `nav_items` and `hidden_sections` agreeing.
+window.syncSectionNavRows = function () {
+    const hidden = currentHiddenSections();
+    document.querySelectorAll('#navControlList .nav-item-row').forEach(row => {
+        const section = sectionOfNavId(row.getAttribute('data-id'));
+        if (!section) return;
+        const chk = row.querySelector('input[type="checkbox"]');
+        const note = row.querySelector('.nav-row-note');
+        const wasOff = row.getAttribute('data-section-off') === '1';
+        const off = hidden.indexOf(section) !== -1;
+        if (off) {
+            if (chk) { chk.checked = false; chk.disabled = true; }
+            row.classList.add('nav-row-section-off');
+            row.setAttribute('data-section-off', '1');
+            if (note) note.textContent = 'Section hidden';
+        } else {
+            // Coming back from "section hidden" must not leave the button
+            // behind, but a button the admin hid himself stays hidden.
+            if (chk) { chk.disabled = false; if (wasOff) chk.checked = true; }
+            row.classList.remove('nav-row-section-off');
+            row.setAttribute('data-section-off', '0');
+            if (note) note.textContent = 'Show';
+        }
+    });
+    settingsControlsDirty = true;
+};
+
+// The ONLY place that writes the saved row into the controls. Used by the
+// load and by the save, so the panel always shows exactly what is stored.
+function renderSettingsControls(settings) {
+    const hiddenSecs = toIdList(settings && settings.hidden_sections);
+    const hiddenNavs = toIdList(settings && settings.nav_items);
+    const order = toIdList(settings && settings.nav_order);
+
+    const tT = document.getElementById('toggleTestimonials');
+    if (tT) tT.checked = hiddenSecs.indexOf('testimonials') === -1;
+    const tS = document.getElementById('toggleShowcase');
+    if (tS) tS.checked = hiddenSecs.indexOf('showcase') === -1;
+
+    if (typeof window.buildNavControlList === 'function') {
+        window.buildNavControlList(hiddenNavs, order);
+    }
+    window.syncSectionNavRows();
+    updateSettingsLiveStatus(hiddenSecs, hiddenNavs);
+    // The controls now mirror the stored row, so later loads may render again.
+    settingsControlsDirty = false;
+}
+
 // Shows the state that is ACTUALLY stored in the database, so the admin can
 // see immediately whether a toggle persisted or was silently rejected.
-function updateSettingsLiveStatus(hiddenSecs) {
+function updateSettingsLiveStatus(hiddenSecs, hiddenNavs) {
     const el = document.getElementById('settingsLiveStatus');
     if (!el) return;
-    const hidden = hiddenSecs || [];
-    el.textContent = 'Database now says — Testimonials: '
-        + (hidden.includes('testimonials') ? 'HIDDEN' : 'VISIBLE')
-        + ' on the homepage • Solutions: ' + (hidden.includes('showcase') ? 'HIDDEN' : 'VISIBLE');
-    el.style.color = hidden.length ? 'var(--accent-gold)' : 'var(--text-muted)';
+    const hidden = toIdList(hiddenSecs);
+    const navs = toIdList(hiddenNavs);
+    el.textContent = 'Saved in the database — Testimonials section: '
+        + (hidden.indexOf('testimonials') !== -1 ? 'HIDDEN' : 'VISIBLE')
+        + ' • Solutions section: ' + (hidden.indexOf('showcase') !== -1 ? 'HIDDEN' : 'VISIBLE')
+        + ' • navbar buttons hidden: ' + navs.length;
+    el.style.color = (hidden.length || navs.length) ? 'var(--accent-gold)' : 'var(--text-muted)';
 }
 
 async function loadSettings() {
     try {
         const { data } = await window.supabaseClient.from('site_settings').select('*').eq('id', 1).maybeSingle();
         if (!data) return;
+
+        // The panel is only allowed to rewrite the controls while the admin has
+        // nothing pending. Unticking "Testimonials" and then dismissing the
+        // save alert (or switching tabs) used to re-read the row and put the
+        // tick back, even though the value had been saved.
+        if (settingsControlsDirty) {
+            updateSettingsLiveStatus(data.hidden_sections, data.nav_items);
+            return;
+        }
+
         const info = data.contact_info || {};
         const setVal = (id, val) => { const el = document.getElementById(id); if (el) el.value = val || ''; };
         setVal('set-logo-align', info.logo_align || 'center');
@@ -1064,15 +1224,8 @@ async function loadSettings() {
         setVal('set-email2', info.email2);
         setVal('set-website', info.website);
 
-        // The checkboxes mean "show this section": a section is only unchecked
-        // when it is listed in hidden_sections. (The old labels said "Hide ...",
-        // so ticking a box hid the section and the homepage then never showed it.)
-        const hiddenSecs = data.hidden_sections || [];
-        const tT = document.getElementById('toggleTestimonials'); if (tT) tT.checked = !hiddenSecs.includes('testimonials');
-        const tS = document.getElementById('toggleShowcase'); if (tS) tS.checked = !hiddenSecs.includes('showcase');
-        updateSettingsLiveStatus(hiddenSecs);
-
-        buildNavControlList(data.nav_items || [], data.nav_order || []);
+        // Sections + navbar buttons, drawn from the stored row by one renderer.
+        renderSettingsControls(data);
     } catch (err) { console.error('loadSettings:', err); }
 }
 
@@ -1231,31 +1384,30 @@ window.saveSiteSettings = async function () {
         email2: document.getElementById('set-email2').value.trim(),
         website: document.getElementById('set-website').value.trim()
     };
-    // Checked = "show this section", so a section is stored as hidden only when
-    // its box is unticked.
-    const hidden_sections = [];
-    if (document.getElementById('toggleTestimonials')?.checked === false) hidden_sections.push('testimonials');
-    if (document.getElementById('toggleShowcase')?.checked === false) hidden_sections.push('showcase');
+    // Ticked = "show", in every control. A navbar button is stored as hidden
+    // when its box is unticked, and a section is stored as hidden when its
+    // switch is off.
+    const hidden_sections = currentHiddenSections();
 
     const nav_items = [];
     const nav_order = [];
     document.querySelectorAll('#navControlList .nav-item-row').forEach(row => {
         const id = row.getAttribute('data-id');
+        if (!id) return;
         const chk = row.querySelector('input[type="checkbox"]');
         nav_order.push(id);
-        if (chk && chk.checked) nav_items.push(id);
+        // A disabled box belongs to a switched-off section: that button is
+        // hidden whatever the DOM says.
+        if (!chk || chk.disabled || chk.checked === false) {
+            if (nav_items.indexOf(id) === -1) nav_items.push(id);
+        }
     });
 
-    // Keep the two fields in sync: a section that is ON must never keep its
-    // navbar link in the hidden list, otherwise the homepage shows the section
-    // but not the link that scrolls to it (the Testimonials bug).
-    const sectionNavMap = (window.NexifySettings && window.NexifySettings.SECTION_NAV_MAP)
-        || { testimonials: 'nav-testimonials', showcase: 'nav-showcase' };
-    Object.keys(sectionNavMap).forEach(section => {
-        if (hidden_sections.includes(section)) return;
-        const navId = sectionNavMap[section];
-        const index = nav_items.indexOf(navId);
-        if (index !== -1) nav_items.splice(index, 1);
+    // Belt and braces: a hidden section always hides its button, even if its
+    // row was missing from the list (e.g. a nav id added after this render).
+    hidden_sections.forEach(section => {
+        const navId = sectionNavId(section);
+        if (navId && nav_items.indexOf(navId) === -1) nav_items.push(navId);
     });
 
     const btn = document.querySelector('#settingsTab button.btn-primary');
@@ -1305,18 +1457,15 @@ window.saveSiteSettings = async function () {
             window.applySiteSettings(saved);
             if (typeof window.refreshSiteSettings === 'function') window.refreshSiteSettings();
         }
-        updateSettingsLiveStatus(saved.hidden_sections || []);
-        // Re-draw the controls from the verified row so the checkbox next to
-        // "Testimonials" matches what the homepage is showing right now.
-        const savedHidden = saved.hidden_sections || [];
-        const savedT = document.getElementById('toggleTestimonials');
-        if (savedT) savedT.checked = !savedHidden.includes('testimonials');
-        const savedS = document.getElementById('toggleShowcase');
-        if (savedS) savedS.checked = !savedHidden.includes('showcase');
-        if (typeof window.buildNavControlList === 'function') {
-            window.buildNavControlList(saved.nav_items || [], saved.nav_order || []);
-        }
-        alert('✅ Settings saved and verified.');
+        updateSettingsLiveStatus(saved.hidden_sections, saved.nav_items);
+        // Re-draw every control from the row the server just verified: the box
+        // the admin unticked stays unticked, and it is now backed by the
+        // database, so nothing can put the tick back.
+        renderSettingsControls(saved);
+        alert('✅ Settings saved and verified.\n\n'
+            + '• Testimonials section: ' + (hidden_sections.indexOf('testimonials') !== -1 ? 'hidden' : 'visible') + '\n'
+            + '• Solutions section: ' + (hidden_sections.indexOf('showcase') !== -1 ? 'hidden' : 'visible') + '\n'
+            + '• Navbar buttons hidden: ' + nav_items.length);
     } finally {
         if (btn) { btn.disabled = false; btn.innerHTML = originalLabel; }
     }
@@ -1326,7 +1475,10 @@ window.buildNavControlList = async function (hiddenNavs, order) {
     const list = document.getElementById('navControlList');
     if (!list) return;
 
-    if (!hiddenNavs) {
+    if (hiddenNavs === undefined || hiddenNavs === null) {
+        // No data supplied: this is the first-paint fallback, so never clobber
+        // pending edits.
+        if (settingsControlsDirty) return;
         try {
             const { data } = await window.supabaseClient.from('site_settings').select('nav_items, nav_order').eq('id', 1).maybeSingle();
             hiddenNavs = data?.nav_items || [];
@@ -1334,40 +1486,36 @@ window.buildNavControlList = async function (hiddenNavs, order) {
         } catch (e) { hiddenNavs = []; order = []; }
     }
 
-    const knownNavs = [
-        { id: 'nav-home', label: 'Home' },
-        { id: 'nav-ceo', label: 'CEO' },
-        { id: 'nav-vision', label: 'Vision' },
-        { id: 'nav-team', label: 'Team' },
-        { id: 'nav-career', label: 'Careers' },
-        { id: 'nav-emp-register', label: 'Join as Employee' },
-        { id: 'nav-admin', label: 'Admin' },
-        { id: 'nav-contact', label: 'Contact' },
-        { id: 'nav-services', label: 'Services' },
-        { id: 'nav-showcase', label: 'Solutions' },
-        { id: 'nav-projects', label: 'Projects' },
-        { id: 'nav-testimonials', label: 'Testimonials' },
-        { id: 'nav-blog', label: 'Blog' }
-    ];
+    const hidden = toIdList(hiddenNavs);
+    const orderList = toIdList(order);
 
-    if (order && order.length > 0) {
+    const knownNavs = SETTINGS_NAV_ITEMS.slice();
+    if (orderList.length > 0) {
         knownNavs.sort((a, b) => {
-            const ia = order.indexOf(a.id); const ib = order.indexOf(b.id);
+            const ia = orderList.indexOf(a.id); const ib = orderList.indexOf(b.id);
             if (ia === -1) return 1; if (ib === -1) return -1;
             return ia - ib;
         });
     }
 
-    // Checked = "hide this link" (the same field the homepage reads).
-    list.innerHTML = knownNavs.map(n => `
-        <div class="nav-item-row" data-id="${n.id}" style="display:flex; align-items:center; gap:10px; padding:8px 12px; background:var(--bg-secondary); border-radius:6px; border:1px solid var(--border-subtle);">
-            <input type="checkbox" ${hiddenNavs.includes(n.id) ? 'checked' : ''} title="Tick to hide this link" />
-            <span style="flex:1;">${n.label}</span>
-            <small style="color:var(--text-muted); font-size:0.7rem; margin-right:4px;">Hide</small>
-            <button class="btn btn-outline" onclick="moveNavItem(this,-1)" style="padding:2px 8px; font-size:0.7rem;"><i class="fas fa-arrow-up"></i></button>
-            <button class="btn btn-outline" onclick="moveNavItem(this,1)" style="padding:2px 8px; font-size:0.7rem;"><i class="fas fa-arrow-down"></i></button>
-        </div>
-    `).join('');
+    // Ticked = this button IS in the navbar. (The old rows said "Tick to hide",
+    // which is the opposite of the section switches right below them — the
+    // reason unticking "Testimonials" appeared to revert.)
+    list.innerHTML = knownNavs.map(n => {
+        const visible = hidden.indexOf(n.id) === -1;
+        const section = sectionOfNavId(n.id);
+        return `
+        <div class="nav-item-row" data-id="${n.id}" data-section-off="0" style="display:flex; align-items:center; gap:10px; padding:8px 12px; background:var(--bg-secondary); border-radius:6px; border:1px solid var(--border-subtle);">
+            <input type="checkbox" ${visible ? 'checked' : ''} onchange="markSettingsDirty()" title="Tick to show this button in the navbar" />
+            <span style="flex:1;">${n.label}${section ? ' <small style="color:var(--text-muted);">(section)</small>' : ''}</span>
+            <small class="nav-row-note" style="color:var(--text-muted); font-size:0.7rem; margin-right:4px;">Show</small>
+            <button type="button" class="btn btn-outline" onclick="moveNavItem(this,-1)" style="padding:2px 8px; font-size:0.7rem;"><i class="fas fa-arrow-up"></i></button>
+            <button type="button" class="btn btn-outline" onclick="moveNavItem(this,1)" style="padding:2px 8px; font-size:0.7rem;"><i class="fas fa-arrow-down"></i></button>
+        </div>`;
+    }).join('');
+
+    // Grey out (and untick) the buttons of sections that are switched off.
+    window.syncSectionNavRows();
 };
 
 window.moveNavItem = function (btn, dir) {
@@ -1378,6 +1526,7 @@ window.moveNavItem = function (btn, dir) {
     } else if (dir > 0 && row.nextElementSibling) {
         row.parentNode.insertBefore(row.nextElementSibling, row);
     }
+    window.markSettingsDirty();
 };
 
 async function loadPaymentMethods() {

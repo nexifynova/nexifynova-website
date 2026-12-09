@@ -130,15 +130,14 @@
             if (navId) hidden[navId] = true;
         });
 
-        // A section that the admin switched ON owns its navbar link.
-        // `nav_items` is the list of *hidden* links; an older save (or the
-        // inverted legacy UI) could still contain `nav-testimonials` while
-        // `hidden_sections` no longer mentions testimonials. Honouring both
-        // fields left the section visible but its link missing from the navbar,
-        // so the visible section always wins here.
-        Object.keys(SECTION_NAV_MAP).forEach(function (section) {
-            if (hiddenList.indexOf(section) === -1) delete hidden[SECTION_NAV_MAP[section]];
-        });
+        // `nav_items` is the list of *hidden* links, `hidden_sections` the list
+        // of hidden sections, and a hidden section always hides its link (done
+        // above). Both fields are honoured — neither silently overrides the
+        // other any more. The admin panel keeps the two in step: switching a
+        // section off also hides its button, switching it back on restores it.
+        // (Deleting the button from `nav_items` whenever the section was visible
+        // made the "Testimonials" checkbox write-only: the row could be unticked
+        // and saved, yet the link stayed in the navbar.)
 
         document.querySelectorAll('#dynamicNavContainer > li[id^="nav-"]').forEach(function (el) {
             el.style.display = hidden[el.id] ? 'none' : '';
