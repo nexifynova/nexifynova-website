@@ -254,9 +254,46 @@ let currentUser = null;
 let currentEmployeeDetails = null;
 let currentChatOrderId = null;
 
+// Creates the missing public.profiles row for accounts that never went through
+// the site's own "Register" form (Google / any OAuth provider). Without it the
+// user has a valid session but no profile, so the navbar kept showing "Guest".
+// Returns the row that should be used for rendering, or null when even the auth
+// user could not be read.
+async function ensureProfileRow(userId) {
+    let fallback = null;
+    try {
+        const { data: userRes } = await window.supabaseClient.auth.getUser();
+        const user = userRes && userRes.user;
+        if (!user || !user.id || user.id !== userId) return null;
+        const meta = user.user_metadata || {};
+        fallback = {
+            id: user.id,
+            email: user.email || '',
+            name: meta.name || meta.full_name || meta.user_name ||
+                (user.email ? String(user.email).split('@')[0] : ''),
+            role: meta.role === 'employee' ? 'employee' : 'client'
+        };
+        const { error } = await window.supabaseClient.from('profiles').insert(fallback);
+        if (error) {
+            // RLS may refuse the insert (no self-insert policy); the row may also
+            // already exist from a trigger that ran after our read. Either way the
+            // fallback keeps the UI usable instead of falling back to "Guest".
+            console.warn('Could not create profile row:', error.message);
+            return fallback;
+        }
+        const { data } = await window.supabaseClient
+            .from('profiles').select('*').eq('id', userId).maybeSingle();
+        return data || fallback;
+    } catch (err) {
+        console.warn('Profile bootstrap failed:', err && err.message);
+        return fallback;
+    }
+}
+
 async function fetchUserProfile(userId) {
     try {
-        const { data, error } = await window.supabaseClient.from('profiles').select('*').eq('id', userId).maybeSingle();
+        let { data } = await window.supabaseClient.from('profiles').select('*').eq('id', userId).maybeSingle();
+        if (!data) data = await ensureProfileRow(userId);
         if (data) {
             currentUser = data;
             if (currentUser.role === 'employee') {
@@ -392,7 +429,27 @@ if(regForm) {
                 email: email, password: password, options: { data: { name: name } } 
             });
             if (error) { alert('Registration error: ' + error.message); return; }
-            document.getElementById('registerSuccess').style.display = 'block';
+
+            // With "Confirm email" enabled (Supabase -> Authentication -> Sign In /
+            // Providers -> Email) signUp() returns the user but NO session: the
+            // account cannot be used until the link in the inbox is clicked.
+            // Saying "you can now sign in" at that point is wrong, because the
+            // very next attempt fails with "Email not confirmed".
+            const needsEmailConfirmation = !!(data && data.user && !data.session);
+            const successBox = document.getElementById('registerSuccess');
+            const successText = document.getElementById('registerSuccessText');
+            if (needsEmailConfirmation) {
+                if (successText) {
+                    successText.innerHTML = '<i class="fas fa-envelope-open-text"></i> Account created! <strong>Please check your email to verify your account</strong>' +
+                        (email ? ' (' + escapeAuthText(email) + ')' : '') +
+                        '. Click the verification link in that message, then come back and sign in.';
+                }
+                if (successBox) successBox.style.display = 'block';
+                this.reset();
+                return; // stay on the register page: there is no session to use yet
+            }
+
+            if (successBox) successBox.style.display = 'block';
             this.reset();
             setTimeout(() => {
                 closePageModal('registerPage');
@@ -413,10 +470,21 @@ if(logForm) {
         try {
             const { data, error } = await window.supabaseClient.auth.signInWithPassword({ email, password });
             if (error) {
+                // "Email not confirmed" is not a wrong password: the account exists
+                // but Supabase refuses to mint a session until the link is clicked.
+                // Offer the resend action instead of a dead end.
+                if (/email not confirmed/i.test(String(error.message || ''))) {
+                    setAuthStatus('loginStatus', 'info',
+                        '<i class="fas fa-envelope-open-text"></i> Your email address is not verified yet. ' +
+                        'Please check your inbox for the verification link. ' +
+                        '<button type="button" class="auth-link-btn" data-resend-email="' + escapeAuthText(email) + '">Resend verification email</button>');
+                    return;
+                }
                 document.getElementById('loginError').style.display = 'block';
                 setTimeout(() => { document.getElementById('loginError').style.display = 'none'; }, 3000);
                 return;
             }
+            clearAuthStatus('loginStatus');
             closePageModal('loginPage');
             alert('Welcome back!');
         } catch (err) {
@@ -452,16 +520,300 @@ if(profForm) {
     });
 }
 
+// ============================================================
+// 5b. GOOGLE OAUTH (sign-in + sign-up) & AUTH STATUS HELPERS
+// ============================================================
+// Supabase appends either `?code=...` (PKCE) or `#access_token=...` (implicit)
+// to the redirect target. Both survive a sessionStorage marker, so the "did this
+// page load come back from Google?" question is answered by the marker instead of
+// by parsing those parameters (which differ per flow).
+const OAUTH_PENDING_KEY = 'nexify_oauth_pending';
+const OAUTH_INTENT_KEY  = 'nexify_oauth_intent';
+
+function escapeAuthText(value) {
+    return String(value == null ? '' : value)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function setAuthStatus(elementId, tone, html) {
+    const el = document.getElementById(elementId);
+    if (!el) { return; }
+    el.className = 'auth-status is-visible is-' + (tone || 'info');
+    el.innerHTML = html;
+    el.style.display = 'block';
+}
+
+function clearAuthStatus(elementId) {
+    const el = document.getElementById(elementId);
+    if (!el) { return; }
+    el.className = 'auth-status';
+    el.innerHTML = '';
+    el.style.display = 'none';
+}
+
+// Small, dependency-free toast so the auth flows do not depend on alert().
+function nxToast(message, tone) {
+    try {
+        const existing = document.getElementById('nxToast');
+        if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+        const el = document.createElement('div');
+        el.id = 'nxToast';
+        el.setAttribute('role', 'status');
+        el.setAttribute('aria-live', 'polite');
+        const colour = tone === 'error' ? '#ff8a94' : (tone === 'success' ? '#81c784' : 'var(--text-primary)');
+        el.style.cssText = 'position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:100000;' +
+            'max-width:min(92vw,460px);padding:14px 20px;border-radius:12px;font-family:Inter,sans-serif;' +
+            'font-size:0.9rem;line-height:1.5;text-align:center;color:' + colour + ';background:#181820;' +
+            'border:1px solid rgba(255,255,255,0.12);box-shadow:0 10px 40px rgba(0,0,0,0.55);';
+        el.textContent = message;
+        document.body.appendChild(el);
+        setTimeout(() => { if (el.parentNode) el.parentNode.removeChild(el); }, 5200);
+    } catch (err) { console.warn('Toast failed:', err && err.message); }
+}
+
+// Which redirect target belongs to this attempt. `/admin` is used when the user
+// came in through /admin (or the #admin hash) so admin.js can pick the session up
+// on return; everyone else comes back to the site root.
+function resolveOAuthIntent(intent) {
+    if (intent === 'admin') return 'admin';
+    if (typeof window.isAdminRoute === 'function' && window.isAdminRoute()) return 'admin';
+    try {
+        if (sessionStorage.getItem('adminRequested') === 'true') return 'admin';
+    } catch (e) { /* private mode */ }
+    return 'site';
+}
+
+function buildOAuthRedirect(intent) {
+    // window.location.origin is the host the browser is actually on; in
+    // production that is https://www.nexifynova.co.uk (the apex 308-redirects).
+    // Both origins must be listed in Supabase -> Authentication -> URL
+    // Configuration -> Redirect URLs, otherwise Supabase ignores redirectTo and
+    // falls back to the Site URL.
+    return window.location.origin + (intent === 'admin' ? '/admin' : '/');
+}
+
+window.startGoogleLogin = async function (intent, button) {
+    const intentResolved = resolveOAuthIntent(intent);
+    const registerModal = document.getElementById('registerPage');
+    const onRegisterPage = !!(registerModal && registerModal.style.display === 'block');
+    const statusId = onRegisterPage ? 'googleRegisterStatus' : 'loginStatus';
+    clearAuthStatus(statusId);
+
+    if (!window.supabaseClient || !window.supabaseClient.auth) {
+        setAuthStatus(statusId, 'error', 'Sign-in is unavailable right now: the Supabase client did not load. Please use your email and password.');
+        return;
+    }
+
+    const originalHtml = button ? button.innerHTML : '';
+    if (button) { button.disabled = true; }
+
+    try {
+        sessionStorage.setItem(OAUTH_PENDING_KEY, '1');
+        sessionStorage.setItem(OAUTH_INTENT_KEY, intentResolved);
+        const { error } = await window.supabaseClient.auth.signInWithOAuth({
+            provider: 'google',
+            options: {
+                redirectTo: buildOAuthRedirect(intentResolved),
+                queryParams: { prompt: 'select_account' }
+            }
+        });
+        if (error) throw error;
+        if (button) { button.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Redirecting to Google…'; }
+        setAuthStatus(statusId, 'info', 'Redirecting to Google…');
+    } catch (err) {
+        try {
+            sessionStorage.removeItem(OAUTH_PENDING_KEY);
+            sessionStorage.removeItem(OAUTH_INTENT_KEY);
+        } catch (e) { /* ignore */ }
+        if (button) { button.disabled = false; button.innerHTML = originalHtml; }
+        setAuthStatus(statusId, 'error',
+            'Could not start Google sign-in: ' + escapeAuthText(err && err.message ? err.message : 'unknown error') +
+            '. Please try again, or use your email and password.');
+    }
+};
+
+// Google (and Supabase) send the user back with `error=access_denied` when the
+// consent screen is cancelled. Nothing in the old code read those parameters, so
+// cancelling looked like the button silently doing nothing.
+function readOAuthErrorFromUrl() {
+    let query, hashParams;
+    try {
+        query = new URLSearchParams(window.location.search || '');
+        hashParams = new URLSearchParams(String(window.location.hash || '').replace(/^#/, ''));
+    } catch (e) { return null; }
+
+    const code = query.get('error') || hashParams.get('error');
+    if (!code) return null;
+    const description = query.get('error_description') || hashParams.get('error_description') || '';
+    const errorCode = query.get('error_code') || hashParams.get('error_code') || '';
+
+    // Strip the OAuth parameters so a refresh does not replay the message.
+    try {
+        ['error', 'error_description', 'error_code', 'state'].forEach(k => query.delete(k));
+        const rest = query.toString();
+        window.history.replaceState({}, document.title,
+            window.location.pathname + (rest ? '?' + rest : ''));
+    } catch (e) { /* history may be unavailable */ }
+
+    return { code: code, description: description, errorCode: errorCode };
+}
+
+function handleOAuthErrorFromUrl() {
+    const failure = readOAuthErrorFromUrl();
+    if (!failure) return false;
+
+    let wasPending = false;
+    try {
+        wasPending = sessionStorage.getItem(OAUTH_PENDING_KEY) === '1';
+        sessionStorage.removeItem(OAUTH_PENDING_KEY);
+        sessionStorage.removeItem(OAUTH_INTENT_KEY);
+    } catch (e) { /* ignore */ }
+
+    const cancelled = /access_denied/i.test(failure.code) || /access_denied/i.test(failure.errorCode);
+    const message = cancelled
+        ? 'Google sign-in was cancelled, so you are not signed in. You can try again or use your email and password.'
+        : 'Google sign-in failed: ' +
+            escapeAuthText(failure.description || failure.code || 'unknown error') +
+            '. Please try again, or use your email and password.';
+
+    if (wasPending) {
+        if (typeof window.isAdminRoute === 'function' && window.isAdminRoute() &&
+            typeof window.openAdminLogin === 'function') {
+            window.openAdminLogin();
+        } else if (typeof window.openPageModal === 'function') {
+            window.openPageModal('loginPage');
+        }
+    }
+    setAuthStatus('loginStatus', cancelled ? 'info' : 'error', message);
+    return true;
+}
+
+// Runs once per OAuth return, after the session and the profile exist.
+async function finishGoogleLogin(session) {
+    let intent = 'site';
+    try {
+        intent = sessionStorage.getItem(OAUTH_INTENT_KEY) || 'site';
+        sessionStorage.removeItem(OAUTH_PENDING_KEY);
+        sessionStorage.removeItem(OAUTH_INTENT_KEY);
+    } catch (e) { /* ignore */ }
+
+    if (!currentUser && session && session.user) {
+        await fetchUserProfile(session.user.id);
+    }
+
+    const role = currentUser && currentUser.role ? String(currentUser.role).toLowerCase() : 'client';
+    const name = (currentUser && currentUser.name) || (session && session.user && session.user.email) || '';
+
+    if (intent === 'admin') {
+        if (role === 'admin') {
+            closePageModal('loginPage');
+            if (typeof window.openAdminPanel === 'function') { await window.openAdminPanel(); }
+            return;
+        }
+        // A non-admin must not be left on /admin staring at an empty page.
+        nxToast('Signed in as ' + name + ', but this account does not have admin access.', 'error');
+        try {
+            if (/(^|\/)admin(\.html)?$/i.test((window.location.pathname || '').replace(/\/+$/, ''))) {
+                window.history.replaceState({}, document.title, '/');
+            }
+        } catch (e) { /* ignore */ }
+        return;
+    }
+
+    if (role === 'employee') {
+        if (typeof window.openEmployeeDashboard === 'function') { await window.openEmployeeDashboard(); }
+        return;
+    }
+
+    closePageModal('loginPage');
+    closePageModal('registerPage');
+    nxToast('Signed in with Google as ' + name + '.', 'success');
+}
+
+// One welcome email per account: the API is idempotent (it stores
+// `welcome_email_sent_at` in auth app_metadata); these markers only avoid a
+// pointless round-trip on every page load.
+async function maybeSendWelcomeEmail(session) {
+    try {
+        const user = session && session.user;
+        if (!user || !user.email || !session.access_token) return;
+        if (!user.email_confirmed_at && !user.confirmed_at) return; // unverified: nothing to welcome yet
+
+        const marker = 'nexify_welcome_email_' + user.id;
+        if (sessionStorage.getItem(marker) === '1') return;
+        if (localStorage.getItem(marker) === '1') return;
+        sessionStorage.setItem(marker, '1');
+
+        const res = await fetch('/api/welcome-email', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer ' + session.access_token
+            },
+            body: JSON.stringify({ email: user.email })
+        });
+        if (!res.ok) {
+            console.warn('Welcome email route answered HTTP ' + res.status + ' (the sign-in itself is unaffected).');
+            return;
+        }
+        const payload = await res.json().catch(() => ({}));
+        if (payload && (payload.sent === true || payload.reason === 'already_sent')) {
+            try { localStorage.setItem(marker, '1'); } catch (e) { /* private mode */ }
+        }
+    } catch (err) {
+        console.warn('Welcome email skipped:', err && err.message);
+    }
+}
+
+// "Resend verification email" button injected by the login handler above.
+document.addEventListener('click', async function (event) {
+    const target = (event.target && event.target.closest) ? event.target.closest('[data-resend-email]') : null;
+    if (!target) return;
+    event.preventDefault();
+    const email = target.getAttribute('data-resend-email');
+    if (!email) return;
+    target.disabled = true;
+    target.textContent = 'Sending…';
+    try {
+        const { error } = await window.supabaseClient.auth.resend({
+            type: 'signup',
+            email: email,
+            options: { emailRedirectTo: window.location.origin + '/' }
+        });
+        if (error) throw error;
+        setAuthStatus('loginStatus', 'success',
+            'Verification email sent to ' + escapeAuthText(email) + '. Check your inbox (and the spam folder) before signing in.');
+    } catch (err) {
+        setAuthStatus('loginStatus', 'error',
+            'Could not resend the verification email: ' + escapeAuthText(err && err.message ? err.message : 'unknown error') + '.');
+        target.disabled = false;
+        target.textContent = 'Resend verification email';
+    }
+});
+
 window.supabaseClient.auth.onAuthStateChange((event, session) => {
     if (session) {
-        setTimeout(() => {
-            fetchUserProfile(session.user.id);
+        setTimeout(async () => {
+            let oauthPending = false;
+            try { oauthPending = sessionStorage.getItem(OAUTH_PENDING_KEY) === '1'; } catch (e) { /* ignore */ }
+            await fetchUserProfile(session.user.id);
+            if (oauthPending) {
+                await finishGoogleLogin(session);
+            }
+            // A confirmation link also lands here: Supabase appends the tokens to
+            // the redirect target, so the session only exists once verified.
+            maybeSendWelcomeEmail(session);
         }, 0);
     } else {
         currentUser = null;
         currentEmployeeDetails = null;
         updateNavbarUser();
     }
+});
+
+document.addEventListener('DOMContentLoaded', function () {
+    handleOAuthErrorFromUrl();
 });
 
 // ============================================================

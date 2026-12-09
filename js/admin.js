@@ -1006,6 +1006,18 @@ async function loadApplications() {
     `).join('');
 }
 
+// Order-insensitive comparison: Postgres may return the array in a different
+// order than the one we sent, which used to trigger a false "nothing was
+// saved" error even though the row was updated.
+function sameList(a, b) {
+    const left = Array.isArray(a) ? a.slice() : [];
+    const right = Array.isArray(b) ? b.slice() : [];
+    if (left.length !== right.length) return false;
+    left.sort();
+    right.sort();
+    return left.every((value, index) => value === right[index]);
+}
+
 // Shows the state that is ACTUALLY stored in the database, so the admin can
 // see immediately whether a toggle persisted or was silently rejected.
 function updateSettingsLiveStatus(hiddenSecs) {
@@ -1013,8 +1025,8 @@ function updateSettingsLiveStatus(hiddenSecs) {
     if (!el) return;
     const hidden = hiddenSecs || [];
     el.textContent = 'Database now says — Testimonials: '
-        + (hidden.includes('testimonials') ? 'HIDDEN' : 'visible')
-        + ' • Solutions: ' + (hidden.includes('showcase') ? 'HIDDEN' : 'visible');
+        + (hidden.includes('testimonials') ? 'HIDDEN' : 'VISIBLE')
+        + ' on the homepage • Solutions: ' + (hidden.includes('showcase') ? 'HIDDEN' : 'VISIBLE');
     el.style.color = hidden.length ? 'var(--accent-gold)' : 'var(--text-muted)';
 }
 
@@ -1033,9 +1045,12 @@ async function loadSettings() {
         setVal('set-email2', info.email2);
         setVal('set-website', info.website);
 
+        // The checkboxes mean "show this section": a section is only unchecked
+        // when it is listed in hidden_sections. (The old labels said "Hide ...",
+        // so ticking a box hid the section and the homepage then never showed it.)
         const hiddenSecs = data.hidden_sections || [];
-        const tT = document.getElementById('toggleTestimonials'); if (tT) tT.checked = hiddenSecs.includes('testimonials');
-        const tS = document.getElementById('toggleShowcase'); if (tS) tS.checked = hiddenSecs.includes('showcase');
+        const tT = document.getElementById('toggleTestimonials'); if (tT) tT.checked = !hiddenSecs.includes('testimonials');
+        const tS = document.getElementById('toggleShowcase'); if (tS) tS.checked = !hiddenSecs.includes('showcase');
         updateSettingsLiveStatus(hiddenSecs);
 
         buildNavControlList(data.nav_items || [], data.nav_order || []);
@@ -1173,8 +1188,8 @@ async function writeSettingsDirectly(payload) {
     if (readError) return { error: readError.message, code: 'direct_read_failed' };
     if (!data) return { error: 'The settings row could not be read back.', code: 'direct_read_failed' };
 
-    const sameSections = JSON.stringify(data.hidden_sections || []) === JSON.stringify(payload.hidden_sections);
-    const sameNavs = JSON.stringify(data.nav_items || []) === JSON.stringify(payload.nav_items);
+    const sameSections = sameList(data.hidden_sections, payload.hidden_sections);
+    const sameNavs = sameList(data.nav_items, payload.nav_items);
     if (!sameSections || !sameNavs) {
         return {
             code: 'rls_blocked',
@@ -1197,9 +1212,11 @@ window.saveSiteSettings = async function () {
         email2: document.getElementById('set-email2').value.trim(),
         website: document.getElementById('set-website').value.trim()
     };
+    // Checked = "show this section", so a section is stored as hidden only when
+    // its box is unticked.
     const hidden_sections = [];
-    if (document.getElementById('toggleTestimonials')?.checked) hidden_sections.push('testimonials');
-    if (document.getElementById('toggleShowcase')?.checked) hidden_sections.push('showcase');
+    if (document.getElementById('toggleTestimonials')?.checked === false) hidden_sections.push('testimonials');
+    if (document.getElementById('toggleShowcase')?.checked === false) hidden_sections.push('showcase');
 
     const nav_items = [];
     const nav_order = [];
@@ -1234,8 +1251,8 @@ window.saveSiteSettings = async function () {
         }
 
         const saved = result.settings || {};
-        const sectionsMatch = JSON.stringify(saved.hidden_sections || []) === JSON.stringify(hidden_sections);
-        const navsMatch = JSON.stringify(saved.nav_items || []) === JSON.stringify(nav_items);
+        const sectionsMatch = sameList(saved.hidden_sections, hidden_sections);
+        const navsMatch = sameList(saved.nav_items, nav_items);
 
         if (!sectionsMatch || !navsMatch) {
             alert('❌ The database accepted the request but did not change any row, so nothing was saved.\n\n'
@@ -1244,13 +1261,18 @@ window.saveSiteSettings = async function () {
             return;
         }
 
-        // Apply immediately and drop the stale local snapshot.
+        // Apply the verified row immediately (the admin panel lives on the same
+        // page as the homepage sections), keep it as the fallback snapshot, then
+        // tell every other open tab to re-read the row from the database.
         if (window.NexifySettings) {
-            window.NexifySettings.clearCache();
             window.NexifySettings.apply(saved);
             window.NexifySettings.writeCache(saved);
+            if (typeof window.NexifySettings.invalidate === 'function') {
+                window.NexifySettings.invalidate({ keepCache: true });
+            }
         } else if (typeof window.applySiteSettings === 'function') {
             window.applySiteSettings(saved);
+            if (typeof window.refreshSiteSettings === 'function') window.refreshSiteSettings();
         }
         updateSettingsLiveStatus(saved.hidden_sections || []);
         alert('✅ Settings saved and verified.');

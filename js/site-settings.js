@@ -19,10 +19,16 @@
 (function () {
     'use strict';
 
-    var CACHE_KEY = window.NEXIFY_SETTINGS_CACHE_KEY || 'nexify_site_settings_v1';
+    var CACHE_KEY = window.NEXIFY_SETTINGS_CACHE_KEY || 'nexify_site_settings_v2';
+    // v1 stored the *inverted* toggle semantics, so it must never be applied
+    // again: a browser that still holds it would keep a section hidden after the
+    // admin turned it on.
+    var LEGACY_CACHE_KEYS = ['nexify_site_settings_v1'];
     var SETTINGS_ENDPOINT = '/api/site-settings';
     var FETCH_TIMEOUT_MS = 6000;
     var OVERALL_TIMEOUT_MS = 9000;
+    var CHANNEL_NAME = 'nexify-settings';
+    var CHANGE_SIGNAL = 'nexify-settings-changed';
 
     // Sections switched off in the admin panel also lose their navbar link,
     // otherwise a visible "Testimonials" link would point at a hidden section.
@@ -30,6 +36,30 @@
 
     var lastApplied = null;
     var lastFetchedAt = 0;
+    var channel = null;
+    try {
+        if (typeof BroadcastChannel === 'function') channel = new BroadcastChannel(CHANNEL_NAME);
+    } catch (e) { channel = null; }
+
+    // Postgres may hand `hidden_sections` back as a real array (jsonb) or as a
+    // string (text column, or a cached snapshot written by older code). Treating
+    // a string as an array made `indexOf()` throw / silently miss, which left
+    // sections visible that the admin had switched off.
+    function toList(value) {
+        if (Array.isArray(value)) return value.filter(function (v) { return typeof v === 'string'; });
+        if (typeof value === 'string') {
+            var raw = value.trim();
+            if (!raw) return [];
+            try {
+                var parsed = JSON.parse(raw);
+                if (Array.isArray(parsed)) return toList(parsed);
+            } catch (e) { /* not JSON: fall through */ }
+            return raw.replace(/^[{\[]|[}\]]$/g, '').split(',')
+                .map(function (v) { return v.replace(/["'\s]/g, ''); })
+                .filter(Boolean);
+        }
+        return [];
+    }
 
     // ---------------- localStorage snapshot ----------------
 
@@ -49,9 +79,9 @@
         try {
             localStorage.setItem(CACHE_KEY, JSON.stringify({
                 id: settings.id || 1,
-                hidden_sections: settings.hidden_sections || [],
-                nav_items: settings.nav_items || [],
-                nav_order: settings.nav_order || [],
+                hidden_sections: toList(settings.hidden_sections),
+                nav_items: toList(settings.nav_items),
+                nav_order: toList(settings.nav_order),
                 contact_info: settings.contact_info || {},
                 saved_at: new Date().toISOString()
             }));
@@ -60,6 +90,17 @@
 
     function clearCache() {
         try { localStorage.removeItem(CACHE_KEY); } catch (e) { /* ignore */ }
+        // One-time purge of the pre-v2 snapshot (see LEGACY_CACHE_KEYS).
+        try {
+            LEGACY_CACHE_KEYS.forEach(function (key) { localStorage.removeItem(key); });
+        } catch (e) { /* ignore */ }
+    }
+
+    // Tells the other open tabs (and this one) that the stored row changed.
+    function broadcastChange() {
+        var payload = { at: Date.now() };
+        try { localStorage.setItem(CHANGE_SIGNAL, JSON.stringify(payload)); } catch (e) { /* ignore */ }
+        try { if (channel) channel.postMessage(payload); } catch (e) { /* ignore */ }
     }
 
     // ---------------- rendering ----------------
@@ -81,8 +122,8 @@
 
     function applyNavItems(hiddenNavs, hiddenSections) {
         var hidden = {};
-        (hiddenNavs || []).forEach(function (id) { hidden[id] = true; });
-        (hiddenSections || []).forEach(function (section) {
+        toList(hiddenNavs).forEach(function (id) { hidden[id] = true; });
+        toList(hiddenSections).forEach(function (section) {
             var navId = SECTION_NAV_MAP[section];
             if (navId) hidden[navId] = true;
         });
@@ -94,13 +135,24 @@
     }
 
     function applyHiddenSections(hiddenSections) {
-        var hidden = hiddenSections || [];
+        var hidden = toList(hiddenSections);
         document.querySelectorAll('[data-section-key]').forEach(function (el) {
             var key = el.getAttribute('data-section-key');
             var isHidden = hidden.indexOf(key) !== -1;
-            el.style.display = isHidden ? 'none' : '';
-            el.hidden = isHidden;
-            el.setAttribute('aria-hidden', isHidden ? 'true' : 'false');
+            if (isHidden) {
+                el.style.display = 'none';
+                el.hidden = true;
+                el.setAttribute('aria-hidden', 'true');
+            } else {
+                // Explicitly undo every mechanism that can hide a section:
+                // the `hidden` attribute, an inline display/visibility value left
+                // by a previous apply, and the `settings-loading` gate.
+                el.hidden = false;
+                el.removeAttribute('hidden');
+                el.style.display = '';
+                el.style.visibility = '';
+                el.removeAttribute('aria-hidden');
+            }
             el.setAttribute('data-section-state', isHidden ? 'hidden' : 'visible');
         });
     }
@@ -150,14 +202,30 @@
         });
     }
 
+    function normalizeSettings(settings) {
+        var contact = settings.contact_info;
+        if (typeof contact === 'string') {
+            try { contact = JSON.parse(contact); } catch (e) { contact = {}; }
+        }
+        if (!contact || typeof contact !== 'object') contact = {};
+        return {
+            id: settings.id || 1,
+            hidden_sections: toList(settings.hidden_sections),
+            nav_items: toList(settings.nav_items),
+            nav_order: toList(settings.nav_order),
+            contact_info: contact
+        };
+    }
+
     function applySiteSettings(settings) {
         if (!settings || typeof settings !== 'object') return;
-        lastApplied = settings;
-        applyNavOrder(settings.nav_order);
-        applyNavItems(settings.nav_items, settings.hidden_sections);
-        applyHiddenSections(settings.hidden_sections);
-        applyLayout(settings.contact_info || {});
-        applyContactInfo(settings.contact_info || {});
+        var next = normalizeSettings(settings);
+        lastApplied = next;
+        applyNavOrder(next.nav_order);
+        applyNavItems(next.nav_items, next.hidden_sections);
+        applyHiddenSections(next.hidden_sections);
+        applyLayout(next.contact_info);
+        applyContactInfo(next.contact_info);
     }
 
     // ---------------- loading ----------------
@@ -240,19 +308,39 @@
 
     // ---------------- public API ----------------
 
+    // Called by the admin panel right after a verified save: drops the snapshot,
+    // tells every other open tab to re-read the row, and refreshes this tab.
+    // `options.keepCache` keeps the freshly saved row as the fallback snapshot.
+    function invalidate(options) {
+        var opts = options || {};
+        if (!opts.keepCache) clearCache();
+        broadcastChange();
+        return refreshSiteSettings();
+    }
+
     window.NexifySettings = {
         apply: applySiteSettings,
         refresh: refreshSiteSettings,
+        invalidate: invalidate,
         readCache: readCache,
         writeCache: writeCache,
         clearCache: clearCache,
+        toList: toList,
         current: function () { return lastApplied; },
         SECTION_NAV_MAP: SECTION_NAV_MAP
     };
     window.applySiteSettings = applySiteSettings;
     window.refreshSiteSettings = refreshSiteSettings;
+    window.invalidateSiteSettings = invalidate;
 
     function init() {
+        // Drop the pre-v2 snapshot before it can be applied.
+        try {
+            LEGACY_CACHE_KEYS.forEach(function (key) {
+                try { localStorage.removeItem(key); } catch (e) { /* ignore */ }
+            });
+        } catch (e) { /* ignore */ }
+
         var cached = readCache();
         if (cached) applySiteSettings(cached);
         refreshSiteSettings();
@@ -261,6 +349,23 @@
         // re-check the DB so a toggle changed in the admin panel is honoured.
         window.addEventListener('pageshow', function (event) {
             if (event.persisted || (Date.now() - lastFetchedAt) > 60000) refreshSiteSettings();
+        });
+
+        // Another tab saved settings (admin panel) -> re-read instead of trusting
+        // the snapshot that is now stale.
+        window.addEventListener('storage', function (event) {
+            if (event && event.key === CHANGE_SIGNAL) refreshSiteSettings();
+        });
+        if (channel) {
+            channel.addEventListener('message', function () { refreshSiteSettings(); });
+        }
+
+        // Coming back to a tab that has been in the background for a while: the
+        // row may have changed in the meantime.
+        document.addEventListener('visibilitychange', function () {
+            if (document.visibilityState === 'visible' && (Date.now() - lastFetchedAt) > 30000) {
+                refreshSiteSettings();
+            }
         });
     }
 
