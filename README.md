@@ -92,11 +92,13 @@ place, so re-running an older file after a newer one is not supported:
 2. `supabase/migrations/20261210_crm_services_offers_orders.sql`
 3. `supabase/migrations/20261211_inquiries_client_orders.sql`
 4. `supabase/migrations/20261212_crm_deals_orders_revenue.sql`
+5. `supabase/migrations/20261213_jobs_rls_and_function_search_path.sql`
 
-**Status: all four are applied on `wsflwxtmuuauqmsfhnux`.** Step 4 was applied
+**Status: all five are applied on `wsflwxtmuuauqmsfhnux`.** Step 4 was applied
 as migration `crm_deals_orders_revenue_phase3`, which is also what created
-`NN-ORD-2026-001` as the next order number. Every statement is idempotent, so
-re-pasting the file to double-check is safe.
+`NN-ORD-2026-001` as the next order number; step 5 is
+`jobs_rls_and_function_search_path`. Every statement is idempotent, so
+re-pasting a file to double-check is safe.
 
 Two things in that file depend on the live schema rather than on assumptions:
 
@@ -140,6 +142,45 @@ Before the upgrade (e.g. on a fresh clone) the **Confirmed Orders**,
 **Revenue** and **Generate Slip** admin tabs still load, but every write reports
 the real cause — PostgREST answers `200 OK` with zero rows when RLS swallows a
 write — and the message names the file above.
+
+### Row level security on the careers tables — `jobs` / `job_openings`
+
+Step 5 exists because these were the last two public tables with **RLS
+disabled** (Supabase linter `0013_rls_disabled_in_public`). `anon` held
+`INSERT/UPDATE/DELETE/TRUNCATE` on both, so anyone with the public anon key
+could rewrite the careers board — and note that **RLS never gates `TRUNCATE`**,
+so a policy alone would not have been enough.
+
+| Table | Public read (`anon`, `authenticated`) | Admin read | Admin write |
+|---|---|---|---|
+| `jobs` | `lower(coalesce(status,'active')) = 'active'` | `is_admin(auth.uid())` | `is_admin(auth.uid())` on INSERT/UPDATE/DELETE |
+| `job_openings` | `coalesce(is_active, true)` | `is_admin(auth.uid())` | `is_admin(auth.uid())` on INSERT/UPDATE/DELETE |
+
+* The public column is `jobs.status` (default `'active'`) and
+  `job_openings.is_active` (default `true`). Both predicates treat `NULL` as
+  *active*, so legacy rows without a value do not disappear from the public
+  careers page; a closed/deactivated row is admin-only.
+* Two SELECT policies per table are **permissive**, so they are OR'ed: that is
+  what lets `js/admin.js` list every opening (it reads without a filter) while
+  `js/main.js` still only ever sees `.eq('is_active', true)` rows.
+* `anon` keeps `SELECT` only — `INSERT/UPDATE/DELETE` and `TRUNCATE` are
+  revoked from it on both tables, and `TRUNCATE` is also revoked from
+  `authenticated` (no policy can restrict it, so it must not be granted).
+  `service_role` bypasses RLS and keeps full access.
+* The same file pins the `search_path` of the `SECURITY DEFINER` helpers
+  (`public.is_admin()`, `public.is_admin(uuid)`, `public.check_is_admin()`).
+  It uses `ALTER FUNCTION … SET search_path = public` rather than
+  `CREATE OR REPLACE`, which keeps each function's OID/body/ACL so every
+  existing RLS policy stays bound to it.
+
+Verified on `wsflwxtmuuauqmsfhnux` by impersonating each role
+(`begin; … set local role anon|authenticated; … rollback;`): anonymous reads
+return the 3 active openings and hide an inactive probe row; an anonymous
+insert fails with `permission denied for table job_openings`; a non-admin
+signed-in user's insert fails with `new row violates row-level security policy`
+and their UPDATE/DELETE touch 0 rows; an admin (`is_admin` = true) sees the
+inactive row and can insert. `function_search_path_mutable` now reports only
+`public.notify_new_order`, which is outside this change.
 
 ### Routes
 
