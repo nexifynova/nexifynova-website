@@ -17,11 +17,50 @@ window.togglePasswordVisibility = function(inputId, iconElement) {
 window.addEventListener('load', function() {
     const skeleton = document.getElementById('loadingSkeleton');
     if(skeleton) setTimeout(function() { skeleton.classList.add('hidden'); }, 600);
-    
-    if(typeof loadProjectsFromSupabase === 'function') loadProjectsFromSupabase();
-    if(typeof loadBlogsFromSupabase === 'function') loadBlogsFromSupabase();
-    if(typeof updateDashboardStats === 'function') updateDashboardStats();
+
+    // These renderers live in js/admin.js. The old `typeof … === 'function'`
+    // guards skipped them without a word, so the Projects and Blog grids just
+    // stayed empty when admin.js failed to load. Say so out loud and put the
+    // reason on screen instead of an empty section.
+    loadPublicSection('loadProjectsFromSupabase', 'projectsGrid', 'projects');
+    loadPublicSection('loadBlogsFromSupabase', 'blogGrid', 'posts');
+
+    if(typeof window.updateDashboardStats === 'function') {
+        try { window.updateDashboardStats(); } catch (err) { console.error('Dashboard stats failed:', err); }
+    }
 });
+
+function loadPublicSection(fnName, gridId, label) {
+    if (typeof window[fnName] === 'function') {
+        try {
+            const pending = window[fnName]();
+            if (pending && typeof pending.catch === 'function') {
+                pending.catch(function (err) {
+                    console.error(fnName + '() rejected:', err);
+                    showPublicSectionError(gridId, label);
+                });
+            }
+        } catch (err) {
+            console.error(fnName + '() threw:', err);
+            showPublicSectionError(gridId, label);
+        }
+        return;
+    }
+
+    console.error(fnName + '() is not defined — js/admin.js did not load or did not parse. '
+        + 'Run `node tools/check-globals.js` and check the console for a SyntaxError.');
+    showPublicSectionError(gridId, label);
+}
+
+// Never leave "Loading…" (or an empty grid) on screen with no explanation.
+function showPublicSectionError(gridId, label) {
+    const grid = document.getElementById(gridId);
+    if (!grid || grid.children.length > 0) return;
+    grid.innerHTML = '<p class="public-load-error" style="grid-column:1/-1;text-align:center;'
+        + 'color:var(--text-muted);padding:24px 0;">We could not load the ' + label + ' right now. '
+        + 'Please refresh the page, or <a href="#contact" style="color:var(--accent);">contact us</a> '
+        + 'and we will send the details.</p>';
+}
 
 // ============================================================
 // 1. CUSTOM CURSOR
@@ -2473,9 +2512,12 @@ if(fadeElements.length > 0) {
 
 // Works for both /admin (Vercel rewrite) and the legacy #admin hash link.
 function checkAdminHash() {
+    // js/admin.js normally supplies isAdminRoute(); fall back to the URL so a
+    // broken <script> can never make /admin look like an ordinary home page.
+    const adminPath = /(^|\/)admin(\.html)?$/i.test((window.location.pathname || '').replace(/\/+$/, ''));
     const onAdminRoute = (typeof window.isAdminRoute === 'function')
         ? window.isAdminRoute()
-        : window.location.hash === '#admin';
+        : (adminPath || window.location.hash === '#admin');
     if (!onAdminRoute) return;
 
     let pending = null;
@@ -2484,7 +2526,14 @@ function checkAdminHash() {
     } else if (typeof window.promptAdmin === 'function') {
         pending = window.promptAdmin();
     } else {
-        console.error('Admin route detected, but no admin panel script is loaded.');
+        // /admin with no admin panel script: say it on screen, not only in a
+        // console nobody opens on a production site.
+        console.error('Admin route detected, but js/admin.js is not loaded — check the <script> '
+            + 'tags in index.html and run `node tools/check-globals.js` for a parse clash.');
+        if (typeof window.showAdminLoginNotice === 'function') window.showAdminLoginNotice(true);
+        if (typeof window.nxToast === 'function') {
+            window.nxToast('The admin panel could not load. Please refresh the page.', 'error');
+        }
         return;
     }
 

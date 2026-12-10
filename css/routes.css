@@ -71,6 +71,17 @@ html.route-ready body[data-route="contact"] main > [data-route-section]:not([dat
    js/site-settings.js writes an inline display:none on it. Nothing to
    do here — the rules above are plain stylesheet declarations. */
 
+/* ---------- THE PRIVATE /admin ROUTE ----------
+   /admin renders no marketing section: js/admin.js opens the Admin
+   Login popup over an intentionally empty stage. Without this rule the
+   visitor saw the whole homepage behind the popup (or, when the admin
+   script failed, a homepage with no popup at all). Every child of
+   <main> is hidden — including the blocks that carry no
+   data-route-section attribute, such as the trust bar and the CTA band. */
+html.route-ready body[data-route="admin"] main > * {
+    display: none;
+}
+
 /* ---------- PER-ROUTE PAGE HEADER (owns the <h1>) ---------- */
 .route-hero {
     display: none;

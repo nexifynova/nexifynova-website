@@ -64,6 +64,11 @@ window.closeAdminLoginModal = function (returnHome) {
     try { sessionStorage.removeItem('adminRequested'); } catch (e) { /* ignore */ }
     if (returnHome && typeof window.isAdminRoute === 'function' && window.isAdminRoute()) {
         try { window.history.replaceState({}, document.title, '/'); } catch (e) { /* ignore */ }
+        // /admin hides every marketing section (css/routes.css). Put the home
+        // view back, otherwise closing the popup leaves a blank page behind.
+        if (window.NexifyRouter && typeof window.NexifyRouter.apply === 'function') {
+            try { window.NexifyRouter.apply('home', { scroll: false }); } catch (e) { /* ignore */ }
+        }
         if (typeof window.scrollTo === 'function') window.scrollTo({ top: 0, behavior: 'smooth' });
     }
 };
@@ -454,12 +459,47 @@ window.updateDashboardStats = async function () {
     } catch (err) { console.error('Stats error:', err); }
 };
 
+/* ---------- PUBLIC GRID LOADERS (home, /projects, /blog) ----------
+   Both grids are on public pages, so a hung request, an offline visitor or a
+   paused Supabase project used to leave "Loading…" on screen forever with no
+   way out. Every request now races a timeout and every failure renders a
+   message plus a retry button. */
+
+const PUBLIC_GRID_TIMEOUT_MS = 15000;
+
+function publicGridTimeout(promise, label) {
+    return Promise.race([
+        Promise.resolve(promise),
+        new Promise(function (_, reject) {
+            setTimeout(function () {
+                reject(new Error(label + ' took longer than ' + Math.round(PUBLIC_GRID_TIMEOUT_MS / 1000) + 's.'));
+            }, PUBLIC_GRID_TIMEOUT_MS);
+        })
+    ]);
+}
+
+function publicGridFailure(grid, label, retryFn, err) {
+    console.error('[public grid] could not load ' + label + ':', err);
+    const detail = err && err.message ? err.message : 'Unknown error';
+    grid.innerHTML = '<p style="text-align:center; color:var(--text-muted); grid-column:1/-1;">'
+        + 'Could not load ' + label + ' right now.<br><small>' + escapeAdminHtml(detail) + '</small>'
+        + '<br><button type="button" class="btn btn-outline" style="margin-top:12px; padding:8px 16px; font-size:0.85rem;" '
+        + 'onclick="window.' + retryFn + '()">Try again</button></p>';
+}
+
 window.loadBlogsFromSupabase = async function () {
     const grid = document.getElementById('blogGrid');
     if (!grid) return;
+    if (!window.supabaseClient) {
+        publicGridFailure(grid, 'posts', 'loadBlogsFromSupabase', new Error('The Supabase client is not available.'));
+        return;
+    }
     grid.innerHTML = '<p style="text-align:center; color:var(--text-muted);">Loading posts...</p>';
     try {
-        const { data, error } = await window.supabaseClient.from('blogs').select('*').order('id', { ascending: false }).limit(6);
+        const { data, error } = await publicGridTimeout(
+            window.supabaseClient.from('blogs').select('*').order('id', { ascending: false }).limit(6),
+            'Loading posts'
+        );
         if (error) throw error;
         if (!data || data.length === 0) { grid.innerHTML = '<p style="text-align:center; color:var(--text-muted);">No blog posts yet.</p>'; return; }
         
@@ -467,7 +507,7 @@ window.loadBlogsFromSupabase = async function () {
         grid.innerHTML = data.map(b => `
             <div class="blog-card fade-in in-view">
                 <div class="blog-image">
-                    <img src="${b.image || 'https://images.pexels.com/photos/3184292/pexels-photo-3184292.jpeg?auto=compress&cs=tinysrgb&w=800'}" alt="${b.title}" onerror="this.src='https://images.pexels.com/photos/3184292/pexels-photo-3184292.jpeg?auto=compress&cs=tinysrgb&w=800'" />
+                    <img src="${b.image || 'https://images.pexels.com/photos/3184292/pexels-photo-3184292.jpeg?auto=compress&cs=tinysrgb&w=800'}" alt="${b.title}" loading="lazy" onerror="this.src='https://images.pexels.com/photos/3184292/pexels-photo-3184292.jpeg?auto=compress&cs=tinysrgb&w=800'" />
                     <span class="blog-category">${b.category || 'Insight'}</span>
                 </div>
                 <div class="blog-content">
@@ -478,8 +518,7 @@ window.loadBlogsFromSupabase = async function () {
             </div>
         `).join('');
     } catch (err) {
-        console.error('Load blogs error:', err);
-        grid.innerHTML = '<p style="text-align:center; color:var(--text-muted);">Could not load posts.</p>';
+        publicGridFailure(grid, 'posts', 'loadBlogsFromSupabase', err);
     }
 };
 
@@ -591,17 +630,24 @@ window.deleteBlogPost = async function (id) {
 window.loadProjectsFromSupabase = async function () {
     const grid = document.getElementById('projectsGrid');
     if (!grid) return;
+    if (!window.supabaseClient) {
+        publicGridFailure(grid, 'projects', 'loadProjectsFromSupabase', new Error('The Supabase client is not available.'));
+        return;
+    }
     grid.innerHTML = '<p style="text-align:center; color:var(--text-muted);">Loading projects...</p>';
     try {
-        const { data, error } = await window.supabaseClient.from('projects').select('*').order('id', { ascending: false });
+        const { data, error } = await publicGridTimeout(
+            window.supabaseClient.from('projects').select('*').order('id', { ascending: false }),
+            'Loading projects'
+        );
         if (error) throw error;
         if (!data || data.length === 0) { grid.innerHTML = '<p style="text-align:center; color:var(--text-muted);">No projects yet.</p>'; return; }
         
         // HTML FIX: Added <div class="project-image"> and <div class="project-content"> wrappers
         grid.innerHTML = data.map(p => `
             <div class="project-card fade-in in-view" data-category="${(p.category || 'other').toLowerCase()}">
-                <div class="project-image" onclick="openLightbox('${p.image || ''}')">
-                    <img src="${p.image || 'https://images.pexels.com/photos/3184292/pexels-photo-3184292.jpeg?auto=compress&cs=tinysrgb&w=800'}" alt="${p.name}" onerror="this.src='https://images.pexels.com/photos/3184292/pexels-photo-3184292.jpeg?auto=compress&cs=tinysrgb&w=800'" />
+                <div class="project-image" onclick="openLightbox((this.querySelector('img') || {}).src || '')">
+                    <img src="${p.image || 'https://images.pexels.com/photos/3184292/pexels-photo-3184292.jpeg?auto=compress&cs=tinysrgb&w=800'}" alt="${p.name}" loading="lazy" onerror="this.src='https://images.pexels.com/photos/3184292/pexels-photo-3184292.jpeg?auto=compress&cs=tinysrgb&w=800'" />
                     <span class="project-badge">${p.category || 'Project'}</span>
                 </div>
                 <div class="project-content">
@@ -612,8 +658,7 @@ window.loadProjectsFromSupabase = async function () {
             </div>
         `).join('');
     } catch (err) {
-        console.error('Load projects error:', err);
-        grid.innerHTML = '<p style="text-align:center; color:var(--text-muted);">Could not load projects.</p>';
+        publicGridFailure(grid, 'projects', 'loadProjectsFromSupabase', err);
     }
 };
 
@@ -4269,7 +4314,14 @@ document.addEventListener('keydown', function () {
    SQL: supabase/migrations/20261217_deals_and_payments.sql
    ============================================================ */
 
-const DEALS_MIGRATION_FILE = 'supabase/migrations/20261217_deals_and_payments.sql';
+// NAME MATTERS: main.js already declares a top-level `DEALS_MIGRATION_FILE`.
+// index.html loads both files as classic scripts, so they share ONE global
+// lexical scope — declaring the same `const` twice threw
+//   SyntaxError: Identifier 'DEALS_MIGRATION_FILE' has already been declared
+// at parse time. That aborted *this entire file*, which is why /admin showed
+// the plain homepage, Projects/Blog stayed empty and the Admin/Sign In buttons
+// did nothing. Keep this name unique to admin.js.
+const ADMIN_DEALS_MIGRATION_FILE = 'supabase/migrations/20261217_deals_and_payments.sql';
 
 const ADMIN_DEAL_STATUS_LABELS = { pending: 'Pending', agreed: 'Agreed', active: 'In progress', completed: 'Completed' };
 const ADMIN_DEAL_STATUS_ICONS = { pending: 'fa-hourglass-half', agreed: 'fa-handshake', active: 'fa-spinner', completed: 'fa-circle-check' };
@@ -4296,7 +4348,7 @@ function adminDealsSchemaMissing(error) {
 function adminDealsNotice() {
     return '<p class="admin-table-empty admin-table-error">'
         + 'The deals tables are not in this project yet. Run <code>'
-        + escapeAdminHtml(DEALS_MIGRATION_FILE) + '</code> in the Supabase SQL Editor, then press Refresh.'
+        + escapeAdminHtml(ADMIN_DEALS_MIGRATION_FILE) + '</code> in the Supabase SQL Editor, then press Refresh.'
         + '</p>';
 }
 
@@ -4521,7 +4573,7 @@ if (finalizeDealForm) {
             if (typeof window.loadAdminDealPayments === 'function') window.loadAdminDealPayments();
         } catch (err) {
             const message = adminDealsSchemaMissing(err)
-                ? 'The deals table is missing. Run <code>' + escapeAdminHtml(DEALS_MIGRATION_FILE) + '</code> first.'
+                ? 'The deals table is missing. Run <code>' + escapeAdminHtml(ADMIN_DEALS_MIGRATION_FILE) + '</code> first.'
                 : escapeAdminHtml(err && err.message ? err.message : 'Could not create the deal.');
             setAuthStatus('finalizeDealStatusMsg', 'error', message);
         } finally {

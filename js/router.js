@@ -85,6 +85,21 @@
             navId: 'nav-contact',
             title: 'Contact Nexify Nova — London Web & ERP Developers',
             description: 'Contact Nexify Nova in London — call +44 7564 920084, WhatsApp +92 349 3709850 or send a message about your project.'
+        },
+
+        // /admin is private: it renders no marketing section at all, only an
+        // empty stage behind the sign-in popup that js/admin.js opens. It is a
+        // real route here so <body data-route="admin"> is set and
+        // css/routes.css can hide the homepage — otherwise visitors saw the
+        // ordinary home page and never found the Admin Login view.
+        admin: {
+            path: '/admin',
+            section: null,
+            navLabel: 'Admin',
+            navId: null,
+            noSchema: true,
+            title: 'Admin Sign-in | Nexify Nova',
+            description: 'Secure sign-in for the Nexify Nova admin team.'
         }
     };
 
@@ -158,13 +173,23 @@
         setAttr('ogUrl', 'content', url);
         setAttr('twitterTitle', 'content', route.title);
         setAttr('twitterDescription', 'content', route.description);
+
+        // /admin shares index.html with the public site, so the one shared
+        // robots meta has to be flipped per route — a private sign-in page
+        // must never end up in the search results.
+        var robots = document.querySelector('meta[name="robots"]');
+        if (robots) {
+            robots.setAttribute('content', key === 'admin'
+                ? 'noindex, nofollow'
+                : 'index, follow, max-image-preview:large');
+        }
     }
 
     function updateBreadcrumbSchema(key) {
         var route = routeFor(key);
         var el = document.getElementById('routeBreadcrumbSchema');
 
-        if (key === DEFAULT_ROUTE) {
+        if (key === DEFAULT_ROUTE || route.noSchema) {
             if (el && el.parentNode) el.parentNode.removeChild(el);
             return;
         }
@@ -276,7 +301,8 @@
         if (url.origin !== window.location.origin) return;
 
         var key = keyFromPath(url.pathname);
-        if (!key) return; // /admin, /reset-password, unknown paths → real navigation
+        if (!key) return; // /reset-password, unknown paths → real navigation
+        if (key === 'admin') return; // /admin always gets a full load, never pushState
 
         event.preventDefault();
         navigate(key);
@@ -291,16 +317,28 @@
     // ---------------- boot ----------------
 
     function isAdminView() {
-        return typeof window.isAdminRoute === 'function' && window.isAdminRoute();
+        // Never depend on js/admin.js here. When that file failed to parse,
+        // window.isAdminRoute was undefined, this returned false, /admin fell
+        // through to the homepage and the operator never saw a sign-in popup.
+        // The URL is the source of truth.
+        if (typeof window.isAdminRoute === 'function') return window.isAdminRoute();
+        return /(^|\/)admin(\.html)?$/i.test(normalizePath(window.location.pathname))
+            || String(window.location.hash || '').toLowerCase() === '#admin';
     }
 
     function boot() {
-        // /admin renders the dashboard overlay on top of the one-page
-        // site; it keeps the static home meta and needs no routing.
-        if (isAdminView()) return;
-
         var current = normalizePath(window.location.pathname);
         var key = keyFromPath(current);
+
+        // /admin and the legacy #admin link: js/admin.js owns the sign-in
+        // popup, but the route still has to paint an empty stage. Applying the
+        // admin route sets <body data-route="admin">, which css/routes.css uses
+        // to hide every marketing section — so the visitor gets the Admin Login
+        // view instead of the ordinary home page.
+        if (key === 'admin' || isAdminView()) {
+            applyRoute('admin', { scroll: false });
+            return;
+        }
 
         // Unknown path: the server already 404s for those, but if we ever
         // land on one, show the whole page instead of a blank route.
