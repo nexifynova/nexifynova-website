@@ -1153,6 +1153,7 @@
                 <button onclick="switchTab('revenue')">💰 Revenue</button>
                 <button onclick="switchTab('slip')">🧾 Generate Slip</button>
                 <button onclick="switchTab('livechats')">💬 Live Chats</button>
+                <button onclick="switchTab('dealpayments')">💵 Deal Payments</button>
 
             </div>
 
@@ -1406,6 +1407,25 @@
                         <div class="nx-livechat-placeholder"><i class="fas fa-comments"></i>Select a client on the left to read the history and reply.</div>
                     </div>
                 </div>
+            </div>
+
+            <!-- DEAL PAYMENTS TAB (phase 2: approve the proofs clients upload) -->
+            <div id="dealPaymentsTab" style="display:none;">
+                <div class="admin-project-form" style="border-style:solid;">
+                    <h3>💵 Deal Payments</h3>
+                    <p style="font-size:0.85rem; color:var(--text-muted); margin-bottom:0;">Payment proofs uploaded by clients from <strong>My Deals</strong>. Approving one settles the deal balance automatically; rejecting keeps the row for the audit trail. Needs <code>supabase/migrations/20261217_deals_and_payments.sql</code>.</p>
+                </div>
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:15px;">
+                    <h3 style="margin:0;">Approval Queue</h3>
+                    <button type="button" class="btn btn-outline btn-sm" onclick="loadAdminDealPayments()"><i class="fas fa-rotate"></i> Refresh</button>
+                </div>
+                <div id="adminDealPaymentsQueue" class="deal-pay-queue">
+                    <p class="admin-table-empty">Loading payments&hellip;</p>
+                </div>
+                <h3 style="margin:26px 0 15px;">All Payments</h3>
+                <div id="adminDealPaymentsTableWrap" class="admin-table-wrap"></div>
+                <h3 style="margin:26px 0 15px;">Finalized Deals</h3>
+                <div id="adminDealsTableWrap" class="admin-table-wrap"></div>
             </div>
 
             <!-- ORDERS FROM OUTSIDER TAB (client inquiries, CRM phase 2) -->
@@ -1804,6 +1824,7 @@
             <div class="client-dash-nav" role="tablist" aria-label="Client dashboard sections">
                 <button type="button" class="active" id="clientDashTabProfile" role="tab" aria-selected="true" aria-controls="clientDashboardProfile" onclick="switchClientDashboard('profile')"><i class="fas fa-user-pen"></i> My Profile</button>
                 <button type="button" id="clientDashTabDeals" role="tab" aria-selected="false" aria-controls="clientDashboardDeals" onclick="switchClientDashboard('deals')"><i class="fas fa-handshake"></i> My Inquiries / Deals</button>
+                <button type="button" id="clientDashTabMyDeals" role="tab" aria-selected="false" aria-controls="clientDashboardMyDeals" onclick="switchClientDashboard('mydeals')"><i class="fas fa-file-invoice-dollar"></i> My Deals</button>
                 <button type="button" id="clientDashTabMessages" role="tab" aria-selected="false" aria-controls="clientDashboardMessages" onclick="switchClientDashboard('messages')"><i class="fas fa-comments"></i> Messages</button>
             </div>
 
@@ -1902,6 +1923,20 @@
                     <p>Open any service and press <strong>Chat With Us</strong> to start a real-time conversation about your project. Attach briefs, screenshots or invoices up to 10&nbsp;MB &mdash; the admin team replies in the same thread.</p>
                     <button type="button" class="btn btn-primary" onclick="closePageModal('profilePage'); openClientServices(); return false;"><i class="fas fa-paper-plane"></i> Go to Services &amp; Chat</button>
                 </div>
+            </section>
+            <!-- TAB 4: MY DEALS (phase 2 — finalized deals, balances, payment proof) -->
+            <section id="clientDashboardMyDeals" class="client-dash-panel" role="tabpanel" aria-labelledby="clientDashTabMyDeals" style="display:none;">
+                <div class="client-dash-panel-head">
+                    <div>
+                        <h2>My Deals</h2>
+                        <p>Deals the team finalized with you: the agreed total, the advance already settled and what is left. Upload a screenshot for each payment and it is approved by the admin.</p>
+                    </div>
+                    <button type="button" class="btn btn-outline btn-sm" onclick="loadClientMyDeals()"><i class="fas fa-rotate"></i> Refresh</button>
+                </div>
+                <div class="client-deal-list" id="clientMyDealsList">
+                    <p class="admin-table-empty">Loading your deals&hellip;</p>
+                </div>
+                <p class="client-dash-footnote">Payments stay <strong>pending</strong> until the Nexify Nova team approves the proof you uploaded.</p>
             </section>
         </div>
 
@@ -2033,6 +2068,46 @@
                     <button type="submit" id="dealSubmitBtn" class="btn btn-primary" style="width:100%;justify-content:center;"><i class="fas fa-circle-check"></i> Create Order &amp; Mark Deal Done</button>
                     <button type="button" class="btn btn-outline" onclick="closePageModal('dealDoneModal')" style="width:100%; justify-content:center; margin-top:10px;"><i class="fas fa-times"></i> Cancel</button>
                     <div class="auth-status" id="dealDoneStatus" role="status" aria-live="polite"></div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- FINALIZE DEAL — create the agreed deal from a live chat (phase 2) -->
+    <div id="finalizeDealModal" class="page-modal" style="z-index: 2900;">
+        <button class="modal-close-btn" onclick="closePageModal('finalizeDealModal')">&times;</button>
+        <div class="modal-page-content" style="max-width: 680px; padding-top: 90px;">
+            <div class="admin-project-form" style="background: var(--bg-card);">
+                <h3><i class="fas fa-file-signature" style="color: var(--accent);"></i> Finalize Deal</h3>
+                <p style="font-size:0.85rem; color:var(--text-muted); margin-bottom:18px;">Agree the total, the advance the client pays now and how many installments cover the rest. The deal then appears in the client's <strong>My Deals</strong> tab, where they upload a screenshot for every payment.</p>
+                <form id="finalizeDealForm">
+                    <div class="admin-form-grid">
+                        <div class="form-group"><label for="finalizeDealClient">Client</label><input type="text" id="finalizeDealClient" class="inquiry-readonly" readonly value="—" /></div>
+                        <div class="form-group">
+                            <label for="finalizeDealServiceSelect">Service</label>
+                            <select id="finalizeDealServiceSelect" onchange="syncFinalizeDealServiceName()">
+                                <option value="">— General / other —</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="form-group" id="finalizeDealCustomWrap" style="display:none;">
+                        <label for="finalizeDealCustomName">Service name *</label>
+                        <input type="text" id="finalizeDealCustomName" placeholder="e.g. Custom ERP build" />
+                        <small style="display:block; margin-top:4px; font-size:0.76rem; color:var(--text-muted);">Shown to the client on the deal card.</small>
+                    </div>
+                    <div class="admin-form-grid">
+                        <div class="form-group"><label for="finalizeDealTotal">Total Amount (PKR) *</label><input type="number" id="finalizeDealTotal" min="0" step="0.01" required placeholder="0.00" oninput="updateFinalizeDealPreview()" /></div>
+                        <div class="form-group"><label for="finalizeDealAdvance">Advance Receivable (PKR)</label><input type="number" id="finalizeDealAdvance" min="0" step="0.01" value="0" oninput="updateFinalizeDealPreview()" /></div>
+                    </div>
+                    <div class="admin-form-grid">
+                        <div class="form-group"><label for="finalizeDealInstallments">Installments for the rest</label><input type="number" id="finalizeDealInstallments" min="1" max="120" step="1" value="1" oninput="updateFinalizeDealPreview()" /></div>
+                        <div class="form-group"><label for="finalizeDealStatus">Deal status</label><select id="finalizeDealStatus"><option value="pending">Pending (waiting for the advance)</option><option value="agreed">Agreed</option><option value="active">Active (work started)</option></select></div>
+                    </div>
+                    <div class="form-group"><label for="finalizeDealNotes">Terms / scope</label><textarea id="finalizeDealNotes" rows="3" placeholder="What is delivered, the deadline and anything else agreed with the client."></textarea></div>
+                    <p class="finalize-deal-preview" id="finalizeDealPreview"></p>
+                    <button type="submit" id="finalizeDealSubmitBtn" class="btn btn-primary" style="width:100%;justify-content:center;"><i class="fas fa-circle-check"></i> Finalize Deal</button>
+                    <button type="button" class="btn btn-outline" onclick="closePageModal('finalizeDealModal')" style="width:100%; justify-content:center; margin-top:10px;"><i class="fas fa-times"></i> Cancel</button>
+                    <div class="auth-status" id="finalizeDealStatusMsg" role="status" aria-live="polite"></div>
                 </form>
             </div>
         </div>

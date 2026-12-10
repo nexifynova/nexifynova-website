@@ -361,7 +361,7 @@ window.switchTab = function (tab) {
         'messagesTab', 'clientsTab', 'applicationsTab', 
         'settingsTab', 'paymentsTab', 'servicesTab', 'offersTab',
         'inquiriesTab', 'ordersTab', 'revenueTab', 'slipTab',
-        'liveChatsTab'
+        'liveChatsTab', 'dealPaymentsTab'
     ];
     allTabIds.forEach(id => {
         const el = document.getElementById(id);
@@ -376,7 +376,7 @@ window.switchTab = function (tab) {
         services: 'servicesTab', offers: 'offersTab',
         inquiries: 'inquiriesTab',
         orders: 'ordersTab', revenue: 'revenueTab', slip: 'slipTab',
-        livechats: 'liveChatsTab'
+        livechats: 'liveChatsTab', dealpayments: 'dealPaymentsTab'
     };
     const target = document.getElementById(map[tab]);
     if (target) target.style.display = 'block';
@@ -391,6 +391,9 @@ window.switchTab = function (tab) {
     // js/chat.js owns the live chat pane; it may have failed to load, so the
     // tab must still open quietly without it.
     if (tab === 'livechats' && typeof window.initAdminLiveChatsTab === 'function') window.initAdminLiveChatsTab();
+    // Deal payments change while the dashboard stays open (a client uploads a
+    // proof, an employee approves one), so the queue is re-read on open.
+    if (tab === 'dealpayments' && typeof window.loadAdminDealPayments === 'function') window.loadAdminDealPayments();
 
     tabs.forEach(btn => {
         if (btn.getAttribute('onclick') && btn.getAttribute('onclick').includes(`'${tab}'`)) {
@@ -4258,4 +4261,549 @@ document.addEventListener('keydown', function () {
     if (document.getElementById('adminPage')) document.body.dataset.adminInteracted = '1';
 }, true);
 
+
+/* ============================================================
+   PHASE 2 — DEAL FINALIZATION & PAYMENT APPROVAL
+   js/chat.js renders the "Finalize Deal" button in the live chat
+   header; the form, the approval queue and the deal list live here.
+   SQL: supabase/migrations/20261217_deals_and_payments.sql
+   ============================================================ */
+
+const DEALS_MIGRATION_FILE = 'supabase/migrations/20261217_deals_and_payments.sql';
+
+const ADMIN_DEAL_STATUS_LABELS = { pending: 'Pending', agreed: 'Agreed', active: 'In progress', completed: 'Completed' };
+const ADMIN_DEAL_STATUS_ICONS = { pending: 'fa-hourglass-half', agreed: 'fa-handshake', active: 'fa-spinner', completed: 'fa-circle-check' };
+const ADMIN_DEAL_PAY_STATUS_LABELS = { pending_approval: 'Pending approval', approved: 'Approved', rejected: 'Rejected' };
+const ADMIN_DEAL_PAY_STATUS_ICONS = { pending_approval: 'fa-clock', approved: 'fa-circle-check', rejected: 'fa-circle-xmark' };
+const ADMIN_DEAL_PAY_TYPE_LABELS = { advance: 'Advance', installment: 'Installment', full: 'Full payment' };
+
+let adminDealServices = null;
+let adminDealProfiles = {};
+let adminDealPaymentsChannel = null;
+
+// A missing table is the most likely failure here (the migration was not run
+// yet), so it gets its own message instead of a raw PostgREST string.
+function adminDealsSchemaMissing(error) {
+    if (!error) return false;
+    const code = String(error.code || '');
+    const text = String(error.message || '').toLowerCase();
+    return code === '42P01' || code === '42703'
+        || text.indexOf('does not exist') !== -1
+        || text.indexOf('could not find the table') !== -1
+        || text.indexOf('schema cache') !== -1;
+}
+
+function adminDealsNotice() {
+    return '<p class="admin-table-empty admin-table-error">'
+        + 'The deals tables are not in this project yet. Run <code>'
+        + escapeAdminHtml(DEALS_MIGRATION_FILE) + '</code> in the Supabase SQL Editor, then press Refresh.'
+        + '</p>';
+}
+
+function adminDealStatusPill(status) {
+    const key = String(status || 'pending').toLowerCase();
+    const safe = ADMIN_DEAL_STATUS_LABELS[key] ? key : 'pending';
+    return '<span class="admin-status-pill ' + safe + '"><i class="fas '
+        + ADMIN_DEAL_STATUS_ICONS[safe] + '"></i> ' + ADMIN_DEAL_STATUS_LABELS[safe] + '</span>';
+}
+
+function adminDealPayPill(status) {
+    const key = String(status || 'pending_approval').toLowerCase();
+    const safe = ADMIN_DEAL_PAY_STATUS_LABELS[key] ? key : 'pending_approval';
+    return '<span class="admin-status-pill ' + safe + '"><i class="fas '
+        + ADMIN_DEAL_PAY_STATUS_ICONS[safe] + '"></i> ' + ADMIN_DEAL_PAY_STATUS_LABELS[safe] + '</span>';
+}
+
+function adminDealClientName(clientId) {
+    const profile = adminDealProfiles[clientId];
+    if (profile && (profile.name || profile.email)) return profile.name || profile.email;
+    return 'Client ' + String(clientId || '').slice(0, 6);
+}
+
+async function loadAdminDealServices(force) {
+    if (adminDealServices && !force) return adminDealServices;
+    const { data, error } = await window.supabaseClient
+        .from('services')
+        .select('id, name, base_price, active')
+        .order('name', { ascending: true });
+    if (error) {
+        console.warn('deal services unavailable:', error.message);
+        adminDealServices = [];
+        return adminDealServices;
+    }
+    adminDealServices = data || [];
+    return adminDealServices;
+}
+
+async function loadAdminDealProfiles(clientIds) {
+    const missing = [...new Set((clientIds || []).filter(Boolean))].filter(id => !adminDealProfiles[id]);
+    if (!missing.length) return;
+    const { data, error } = await window.supabaseClient
+        .from('profiles')
+        .select('id, name, full_name, email, company, business_name')
+        .in('id', missing);
+    if (error) {
+        console.warn('deal profiles unavailable:', error.message);
+        return;
+    }
+    (data || []).forEach(function (row) {
+        adminDealProfiles[row.id] = {
+            name: row.name || row.full_name || '',
+            email: row.email || '',
+            company: row.company || row.business_name || ''
+        };
+    });
+}
+
+
+/* ---------- FINALIZE DEAL (opened from the live chat header) ---------- */
+
+window.openFinalizeDeal = async function () {
+    const form = document.getElementById('finalizeDealForm');
+    if (!form) return;
+
+    const thread = typeof window.getActiveChatThread === 'function' ? window.getActiveChatThread() : null;
+    if (!thread || !thread.clientId) {
+        if (typeof nxToast === 'function') nxToast('Open a client conversation first.', 'error');
+        return;
+    }
+
+    form.reset();
+    form.dataset.clientId = thread.clientId;
+    form.dataset.serviceId = thread.serviceId || '';
+
+    const clientField = document.getElementById('finalizeDealClient');
+    if (clientField) clientField.value = 'Loading...';
+
+    const services = await loadAdminDealServices();
+    const select = document.getElementById('finalizeDealServiceSelect');
+    if (select) {
+        select.innerHTML = '<option value="">— General / other —</option>'
+            + services.map(s => '<option value="' + escapeAdminHtml(s.id) + '">'
+                + escapeAdminHtml(s.name || 'Service') + '</option>').join('');
+        select.value = (thread.serviceId && services.some(s => s.id === thread.serviceId))
+            ? thread.serviceId
+            : '';
+    }
+
+    await loadAdminDealProfiles([thread.clientId]);
+    if (clientField) clientField.value = adminDealClientName(thread.clientId);
+
+    const service = (adminDealServices || []).find(s => s.id === (select ? select.value : ''));
+    const total = document.getElementById('finalizeDealTotal');
+    if (total) total.value = service && service.base_price ? service.base_price : '';
+    const advanceField = document.getElementById('finalizeDealAdvance');
+    if (advanceField) advanceField.value = 0;
+    const installmentsField = document.getElementById('finalizeDealInstallments');
+    if (installmentsField) installmentsField.value = 1;
+    const notesField = document.getElementById('finalizeDealNotes');
+    if (notesField) notesField.value = '';
+    const customField = document.getElementById('finalizeDealCustomName');
+    if (customField) customField.value = '';
+
+    clearAuthStatus('finalizeDealStatusMsg');
+    window.syncFinalizeDealServiceName();
+    openPageModal('finalizeDealModal');
+};
+
+window.syncFinalizeDealServiceName = function () {
+    const select = document.getElementById('finalizeDealServiceSelect');
+    const wrap = document.getElementById('finalizeDealCustomWrap');
+    const chosen = select ? select.value : '';
+    if (wrap) wrap.style.display = chosen ? 'none' : 'block';
+
+    // A service without a thread tag still carries the catalogue price, so the
+    // admin only has to correct the negotiated figure.
+    const service = (adminDealServices || []).find(s => s.id === chosen);
+    const total = document.getElementById('finalizeDealTotal');
+    if (service && total && !Number(total.value)) total.value = service.base_price || '';
+    window.updateFinalizeDealPreview();
+};
+
+window.updateFinalizeDealPreview = function () {
+    const out = document.getElementById('finalizeDealPreview');
+    if (!out) return;
+    const total = slipFieldAmount('finalizeDealTotal');
+    const advance = slipFieldAmount('finalizeDealAdvance');
+    const count = Math.max(1, Math.floor(slipFieldAmount('finalizeDealInstallments') || 1));
+
+    if (!isFinite(total) || total <= 0) {
+        out.innerHTML = '<i class="fas fa-calculator"></i> Enter the agreed total to see the payment plan.';
+        return;
+    }
+    const settled = Math.min(Math.max(advance, 0), total);
+    const rest = Math.max(total - settled, 0);
+    if (rest <= 0) {
+        out.innerHTML = '<i class="fas fa-circle-check"></i> The client pays '
+            + crmMoney(total) + ' up front, which settles the deal in full.';
+        return;
+    }
+    out.innerHTML = '<i class="fas fa-calculator"></i> Advance ' + crmMoney(settled)
+        + ' + ' + count + ' × ' + crmMoney(rest / count) + ' = ' + crmMoney(rest) + ' remaining.';
+};
+
+const finalizeDealForm = document.getElementById('finalizeDealForm');
+if (finalizeDealForm) {
+    finalizeDealForm.addEventListener('submit', async function (event) {
+        event.preventDefault();
+
+        const clientId = String(finalizeDealForm.dataset.clientId || '');
+        if (!clientId) {
+            setAuthStatus('finalizeDealStatusMsg', 'error', 'Reopen the conversation from <strong>Live Chats</strong> and try again.');
+            return;
+        }
+
+        const total = slipFieldAmount('finalizeDealTotal');
+        const advance = slipFieldAmount('finalizeDealAdvance');
+        const installments = Math.max(1, Math.floor(slipFieldAmount('finalizeDealInstallments') || 1));
+        const status = slipFieldValue('finalizeDealStatus') || 'pending';
+        const notes = slipFieldValue('finalizeDealNotes');
+        const select = document.getElementById('finalizeDealServiceSelect');
+        const serviceId = select ? (select.value || '') : '';
+        const service = (adminDealServices || []).find(s => s.id === serviceId);
+        const customName = slipFieldValue('finalizeDealCustomName');
+        const serviceName = service ? (service.name || 'Service') : (customName || 'General inquiry');
+
+        if (!isFinite(total) || total <= 0) {
+            setAuthStatus('finalizeDealStatusMsg', 'error', 'Enter the agreed total, greater than zero.');
+            return;
+        }
+        if (!isFinite(advance) || advance < 0) {
+            setAuthStatus('finalizeDealStatusMsg', 'error', 'The advance cannot be negative.');
+            return;
+        }
+        if (advance > total) {
+            setAuthStatus('finalizeDealStatusMsg', 'error', 'The advance cannot be larger than the total.');
+            return;
+        }
+        if (!serviceId && !customName) {
+            setAuthStatus('finalizeDealStatusMsg', 'error', 'Pick a service or type a name for this custom deal.');
+            return;
+        }
+
+        const btn = document.getElementById('finalizeDealSubmitBtn');
+        const original = btn ? btn.innerHTML : '';
+        if (btn) { btn.disabled = true; btn.innerHTML = 'Saving...'; }
+        setAuthStatus('finalizeDealStatusMsg', 'info', 'Creating the deal...');
+
+        try {
+            let createdBy = null;
+            try {
+                const who = await window.supabaseClient.auth.getUser();
+                if (who && who.data && who.data.user) createdBy = who.data.user.id;
+            } catch (e) { /* the column is nullable, so this is never fatal */ }
+
+            // The balance trigger is not called here, so creating a deal never
+            // completes it even when the advance already equals the total.
+            const payload = {
+                client_id: clientId,
+                service_id: serviceId || null,
+                service_name: serviceName,
+                total_amount: total,
+                advance_amount: advance,
+                installments_count: installments,
+                status: status,
+                notes: notes || null,
+                created_by: createdBy
+            };
+
+            const res = await window.supabaseClient.from('deals').insert([payload]).select('id');
+            if (res.error) throw res.error;
+
+            if (typeof window.postAdminChatNotice === 'function') {
+                await window.postAdminChatNotice('Deal finalized — ' + serviceName + ': ' + crmMoney(total)
+                    + ' total, ' + crmMoney(advance) + ' advance and ' + installments
+                    + ' installment(s) for the balance. Upload the payment proof under My Deals.');
+            }
+
+            closePageModal('finalizeDealModal');
+            if (typeof nxToast === 'function') nxToast('Deal finalized for ' + serviceName + '.', 'success');
+            if (typeof window.loadAdminDealPayments === 'function') window.loadAdminDealPayments();
+        } catch (err) {
+            const message = adminDealsSchemaMissing(err)
+                ? 'The deals table is missing. Run <code>' + escapeAdminHtml(DEALS_MIGRATION_FILE) + '</code> first.'
+                : escapeAdminHtml(err && err.message ? err.message : 'Could not create the deal.');
+            setAuthStatus('finalizeDealStatusMsg', 'error', message);
+        } finally {
+            if (btn) { btn.disabled = false; btn.innerHTML = original; }
+        }
+    });
+}
+
+/* ---------- PAYMENT APPROVAL QUEUE (Deal Payments tab) ---------- */
+
+function dealPaymentServiceName(payment, dealById) {
+    const deal = payment && payment.deal_id ? dealById[payment.deal_id] : null;
+    if (deal && deal.service_name) return deal.service_name;
+    return 'Deal';
+}
+
+function dealPaymentProofLink(payment) {
+    const url = String((payment && payment.screenshot_url) || '');
+    if (!/^https?:\/\//i.test(url)) return '';
+    return '<a class="btn btn-outline btn-sm" href="' + escapeAdminHtml(url)
+        + '" target="_blank" rel="noopener"><i class="fas fa-image"></i> View proof</a>';
+}
+
+window.loadAdminDealPayments = async function () {
+    const queue = document.getElementById('adminDealPaymentsQueue');
+    const tableWrap = document.getElementById('adminDealPaymentsTableWrap');
+    const dealsWrap = document.getElementById('adminDealsTableWrap');
+    if (!queue && !tableWrap && !dealsWrap) return;
+
+    if (queue) queue.innerHTML = crmTableMessage('Loading payments...');
+
+    const [paymentsRes, dealsRes] = await Promise.all([
+        window.supabaseClient
+            .from('payments')
+            .select('id, deal_id, client_id, amount_paid, payment_type, method, client_note, screenshot_url, status, admin_note, reviewed_at, created_at')
+            .order('created_at', { ascending: false })
+            .limit(300),
+        window.supabaseClient
+            .from('deals')
+            .select('id, client_id, service_id, service_name, total_amount, advance_amount, remaining_amount, installments_count, status, notes, created_at')
+            .order('created_at', { ascending: false })
+            .limit(300)
+    ]);
+
+    if (adminDealsSchemaMissing(paymentsRes.error) || adminDealsSchemaMissing(dealsRes.error)) {
+        const notice = adminDealsNotice();
+        if (queue) queue.innerHTML = notice;
+        if (tableWrap) tableWrap.innerHTML = '';
+        if (dealsWrap) dealsWrap.innerHTML = '';
+        return;
+    }
+
+    const failure = paymentsRes.error || dealsRes.error;
+    if (failure) {
+        const notice = crmTableMessage(escapeAdminHtml(failure.message || 'Could not load the payments.'), true);
+        if (queue) queue.innerHTML = notice;
+        if (tableWrap) tableWrap.innerHTML = '';
+        if (dealsWrap) dealsWrap.innerHTML = '';
+        return;
+    }
+
+    const payments = paymentsRes.data || [];
+    const deals = dealsRes.data || [];
+    const dealById = {};
+    deals.forEach(function (deal) { dealById[deal.id] = deal; });
+
+    // Client names come from profiles, so they are batched into one query.
+    await loadAdminDealProfiles(payments.map(p => p.client_id).concat(deals.map(d => d.client_id)));
+
+    renderAdminDealPaymentsQueue(payments, dealById);
+    renderAdminDealPaymentsTable(payments, dealById);
+    renderAdminDealsTable(deals);
+
+    subscribeAdminDealPayments();
+};
+
+
+function renderAdminDealPaymentsQueue(payments, dealById) {
+    const queue = document.getElementById('adminDealPaymentsQueue');
+    if (!queue) return;
+
+    const pending = (payments || []).filter(p => String(p.status || '') === 'pending_approval');
+    if (!pending.length) {
+        queue.innerHTML = crmTableMessage('Nothing to approve. A proof uploaded by a client appears here instantly.');
+        return;
+    }
+
+    queue.innerHTML = pending.map(function (payment) {
+        const deal = payment.deal_id ? dealById[payment.deal_id] : null;
+        const serviceName = dealPaymentServiceName(payment, dealById);
+        const typeLabel = ADMIN_DEAL_PAY_TYPE_LABELS[payment.payment_type] || 'Payment';
+        const remaining = deal && deal.remaining_amount !== null && deal.remaining_amount !== undefined
+            ? '<span><i class="fas fa-scale-balanced"></i> ' + crmMoney(deal.remaining_amount)
+                + ' left of ' + crmMoney(deal.total_amount) + '</span>'
+            : '';
+        const method = payment.method
+            ? '<span><i class="fas fa-wallet"></i> ' + escapeAdminHtml(payment.method) + '</span>'
+            : '';
+        const note = payment.client_note
+            ? '<p class="deal-pay-note"><i class="fas fa-quote-left"></i> ' + escapeAdminHtml(payment.client_note) + '</p>'
+            : '';
+        const proof = dealPaymentProofLink(payment);
+        const safeId = escapeAdminHtml(payment.id);
+
+        return `
+            <article class="deal-pay-card">
+                <div class="deal-pay-card-top">
+                    <div class="deal-pay-who">
+                        <strong>${escapeAdminHtml(adminDealClientName(payment.client_id))}</strong>
+                        <small>${escapeAdminHtml(serviceName)} &middot; ${escapeAdminHtml(typeLabel)}</small>
+                    </div>
+                    <span class="deal-pay-amount">${crmMoney(payment.amount_paid)}</span>
+                </div>
+                <div class="deal-pay-facts">
+                    <span><i class="fas fa-calendar-day"></i> ${crmDate(payment.created_at)}</span>
+                    ${method}
+                    ${remaining}
+                </div>
+                ${note}
+                <div class="deal-pay-actions">
+                    ${proof || '<span class="deal-pay-noproof"><i class="fas fa-circle-exclamation"></i> No proof attached</span>'}
+                    <button type="button" class="btn btn-primary btn-sm" onclick="reviewDealPayment('${safeId}','approved')">
+                        <i class="fas fa-circle-check"></i> Approve
+                    </button>
+                    <button type="button" class="btn btn-outline btn-sm" onclick="reviewDealPayment('${safeId}','rejected')">
+                        <i class="fas fa-circle-xmark"></i> Reject
+                    </button>
+                </div>
+            </article>`;
+    }).join('');
+}
+
+
+function renderAdminDealPaymentsTable(payments, dealById) {
+    const wrap = document.getElementById('adminDealPaymentsTableWrap');
+    if (!wrap) return;
+    if (!payments || !payments.length) {
+        wrap.innerHTML = crmTableMessage('No payment has been uploaded yet.');
+        return;
+    }
+
+    wrap.innerHTML = `
+        <table class="admin-table">
+            <thead>
+                <tr>
+                    <th>Client</th>
+                    <th>Service</th>
+                    <th>Amount</th>
+                    <th>Type</th>
+                    <th>Method</th>
+                    <th>Status</th>
+                    <th>Uploaded</th>
+                    <th>Proof</th>
+                </tr>
+            </thead>
+            <tbody>
+                ${payments.map(function (payment) {
+                    return `<tr>
+                        <td>${escapeAdminHtml(adminDealClientName(payment.client_id))}</td>
+                        <td>${escapeAdminHtml(dealPaymentServiceName(payment, dealById))}</td>
+                        <td>${crmMoney(payment.amount_paid)}</td>
+                        <td>${escapeAdminHtml(ADMIN_DEAL_PAY_TYPE_LABELS[payment.payment_type] || 'Payment')}</td>
+                        <td>${escapeAdminHtml(payment.method || '—')}</td>
+                        <td>${adminDealPayPill(payment.status)}</td>
+                        <td>${crmDate(payment.created_at)}</td>
+                        <td>${dealPaymentProofLink(payment) || '—'}</td>
+                    </tr>`;
+                }).join('')}
+            </tbody>
+        </table>`;
+}
+
+function renderAdminDealsTable(deals) {
+    const wrap = document.getElementById('adminDealsTableWrap');
+    if (!wrap) return;
+    if (!deals || !deals.length) {
+        wrap.innerHTML = crmTableMessage('No deal has been finalized yet. Open a live chat and press Finalize Deal.');
+        return;
+    }
+
+    wrap.innerHTML = `
+        <table class="admin-table">
+            <thead>
+                <tr>
+                    <th>Client</th>
+                    <th>Service</th>
+                    <th>Total</th>
+                    <th>Advance</th>
+                    <th>Remaining</th>
+                    <th>Installments</th>
+                    <th>Status</th>
+                    <th>Created</th>
+                </tr>
+            </thead>
+            <tbody>
+                ${deals.map(function (deal) {
+                    return `<tr>
+                        <td>${escapeAdminHtml(adminDealClientName(deal.client_id))}</td>
+                        <td>${escapeAdminHtml(deal.service_name || 'General inquiry')}</td>
+                        <td>${crmMoney(deal.total_amount)}</td>
+                        <td>${crmMoney(deal.advance_amount)}</td>
+                        <td>${crmMoney(deal.remaining_amount)}</td>
+                        <td>${escapeAdminHtml(String(deal.installments_count == null ? 1 : deal.installments_count))}</td>
+                        <td>${adminDealStatusPill(deal.status)}</td>
+                        <td>${crmDate(deal.created_at)}</td>
+                    </tr>`;
+                }).join('')}
+            </tbody>
+        </table>`;
+}
+
+
+/* ---------- APPROVE / REJECT A PAYMENT ---------- */
+
+window.reviewDealPayment = async function (paymentId, decision) {
+    if (!paymentId || (decision !== 'approved' && decision !== 'rejected')) return;
+
+    let adminNote = '';
+    if (decision === 'rejected') {
+        const answer = window.prompt('Why is this payment rejected? The client reads this note in My Deals.');
+        if (answer === null) return;
+        adminNote = String(answer).trim();
+        if (!adminNote) {
+            if (typeof nxToast === 'function') nxToast('A rejection needs a short reason for the client.', 'error');
+            return;
+        }
+    }
+
+    let reviewerId = null;
+    try {
+        const who = await window.supabaseClient.auth.getUser();
+        if (who && who.data && who.data.user) reviewerId = who.data.user.id;
+    } catch (e) { /* the column is nullable */ }
+
+    // Status is the only thing the balance trigger watches: approved payments
+    // settle the deal, rejected ones stay for the audit trail.
+    const { data, error } = await window.supabaseClient
+        .from('payments')
+        .update({
+            status: decision,
+            admin_note: adminNote || null,
+            reviewed_by: reviewerId,
+            reviewed_at: new Date().toISOString()
+        })
+        .eq('id', paymentId)
+        .select('id, status');
+
+    if (error) {
+        if (typeof nxToast === 'function') nxToast('Could not update the payment: ' + error.message, 'error');
+        return;
+    }
+    // PostgREST answers 200 with zero rows when RLS filters the write.
+    if (!data || !data.length) {
+        if (typeof nxToast === 'function') nxToast('This payment could not be updated. Sign in with an admin account.', 'error');
+        return;
+    }
+
+    if (typeof nxToast === 'function') {
+        nxToast(decision === 'approved'
+            ? 'Payment approved. The deal balance was settled automatically.'
+            : 'Payment rejected. The client can upload a new proof.', 'success');
+    }
+    window.loadAdminDealPayments();
+};
+
+/* ---------- REALTIME ---------- */
+
+// One channel for the whole session: a client upload lands in the queue while
+// the dashboard is already open.
+function subscribeAdminDealPayments() {
+    if (adminDealPaymentsChannel || !window.supabaseClient) return;
+    try {
+        adminDealPaymentsChannel = window.supabaseClient
+            .channel('admin-deal-payments')
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'payments' }, function () {
+                const tab = document.getElementById('dealPaymentsTab');
+                if (!tab || tab.style.display === 'none') return;
+                window.loadAdminDealPayments();
+            })
+            .subscribe();
+    } catch (err) {
+        console.warn('payment realtime unavailable:', err && err.message ? err.message : err);
+    }
+}
 

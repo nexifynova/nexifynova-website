@@ -2009,3 +2009,266 @@
     .client-detail-table .client-detail-label { width: 42%; }
 }
 
+
+/* ============================================================
+   PHASE 2 — DEAL PAYMENTS (admin queue) & MY DEALS (client)
+   Pills, cards and the upload form share the tokens already used by
+   the orders/inquiries panels so the two portals stay consistent.
+   ============================================================ */
+
+/* Status pills for deals and payment approvals */
+.admin-status-pill.agreed {
+    background: #f5f3ff;
+    color: #6d28d9;
+    border: 1px solid #ddd6fe;
+}
+.admin-status-pill.active {
+    background: var(--accent-tint);
+    color: var(--accent-hover);
+    border: 1px solid var(--accent-tint-border);
+}
+.admin-status-pill.pending_approval {
+    background: var(--warning-bg);
+    color: #b45309;
+    border: 1px solid var(--warning-border);
+}
+.admin-status-pill.approved {
+    background: var(--success-bg);
+    color: #047857;
+    border: 1px solid var(--success-border);
+}
+.admin-status-pill.rejected {
+    background: var(--danger-bg);
+    color: #b91c1c;
+    border: 1px solid var(--danger-border);
+}
+
+/* ---------- admin: approval queue ---------- */
+.deal-pay-queue {
+    display: grid;
+    gap: 14px;
+}
+.deal-pay-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border-subtle);
+    border-radius: 14px;
+    padding: 18px;
+    box-shadow: var(--shadow-card);
+}
+.deal-pay-card-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+}
+.deal-pay-who { display: flex; flex-direction: column; gap: 4px; }
+.deal-pay-who strong { font-size: 1rem; color: var(--text-primary); }
+.deal-pay-who small { font-size: 0.8rem; color: var(--text-muted); }
+.deal-pay-amount {
+    font-family: 'Poppins', sans-serif;
+    font-weight: 700;
+    font-size: 1.1rem;
+    color: var(--accent);
+    white-space: nowrap;
+}
+.deal-pay-facts {
+    display: flex;
+    align-items: center;
+    gap: 8px 18px;
+    flex-wrap: wrap;
+    margin-top: 10px;
+    font-size: 0.82rem;
+    color: var(--text-secondary);
+}
+.deal-pay-facts i { color: var(--accent); margin-right: 5px; font-size: 0.76rem; }
+.deal-pay-note {
+    margin: 12px 0 0;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: var(--bg-subtle);
+    border: 1px dashed var(--border-subtle);
+    font-size: 0.84rem;
+    color: var(--text-secondary);
+}
+.deal-pay-note i { color: var(--text-muted); margin-right: 6px; }
+.deal-pay-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-top: 14px;
+}
+.deal-pay-actions .btn { padding: 8px 16px; font-size: 0.8rem; }
+.deal-pay-noproof {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.8rem;
+    color: var(--warning);
+}
+
+/* ---------- finalize deal modal ---------- */
+.finalize-deal-preview {
+    margin: 14px 0 18px;
+    padding: 12px 14px;
+    border-radius: 10px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border-subtle);
+    font-size: 0.86rem;
+    color: var(--text-secondary);
+}
+.finalize-deal-preview i { color: var(--accent); margin-right: 6px; }
+
+/* ---------- client: my deals ---------- */
+.client-deal-list {
+    display: grid;
+    gap: 18px;
+}
+.client-deal-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border-subtle);
+    border-radius: 16px;
+    padding: 20px;
+    box-shadow: var(--shadow-card);
+}
+.client-deal-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+}
+.client-deal-top strong { display: block; font-size: 1.05rem; color: var(--text-primary); }
+.client-deal-top small { display: block; margin-top: 4px; font-size: 0.78rem; color: var(--text-muted); }
+.client-deal-money {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+    margin-top: 16px;
+}
+.client-deal-money-cell {
+    background: var(--bg-subtle);
+    border: 1px solid var(--border-subtle);
+    border-radius: 12px;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.client-deal-money-cell span { font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.4px; color: var(--text-muted); }
+.client-deal-money-cell strong { font-family: 'Poppins', sans-serif; font-size: 1rem; color: var(--text-primary); }
+.client-deal-money-cell.is-balance { background: var(--accent-tint); border-color: var(--accent-tint-border); }
+.client-deal-money-cell.is-balance strong { color: var(--accent-hover); }
+.client-deal-progress {
+    height: 8px;
+    margin-top: 16px;
+    border-radius: 999px;
+    background: var(--bg-subtle);
+    overflow: hidden;
+}
+.client-deal-progress span {
+    display: block;
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, var(--accent), var(--accent-hover));
+    transition: width 0.4s ease;
+}
+.client-deal-progress-label { display: block; margin-top: 6px; font-size: 0.76rem; color: var(--text-muted); }
+.client-deal-notes {
+    margin: 14px 0 0;
+    padding: 12px 14px;
+    border-radius: 10px;
+    background: var(--bg-subtle);
+    border: 1px dashed var(--border-subtle);
+    font-size: 0.84rem;
+    color: var(--text-secondary);
+    white-space: pre-line;
+}
+.client-deal-notes i { color: var(--accent); margin-right: 6px; }
+
+
+.client-deal-payments {
+    margin-top: 18px;
+    padding-top: 16px;
+    border-top: 1px solid var(--border-subtle);
+}
+.client-deal-payments h4 {
+    margin: 0 0 10px;
+    font-size: 0.82rem;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    color: var(--text-muted);
+}
+.client-deal-pay-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 10px 0;
+    border-bottom: 1px dashed var(--border-subtle);
+}
+.client-deal-pay-row:last-child { border-bottom: 0; }
+.client-deal-pay-main { display: flex; flex-direction: column; gap: 2px; }
+.client-deal-pay-main strong { font-size: 0.92rem; color: var(--text-primary); }
+.client-deal-pay-main small { font-size: 0.76rem; color: var(--text-muted); }
+.client-deal-pay-reason { color: #b45309 !important; }
+.client-deal-pay-reason i { margin-right: 4px; }
+.client-deal-pay-empty { margin: 0; font-size: 0.84rem; color: var(--text-muted); }
+
+/* Upload form: only rendered while the balance is still open. */
+.client-deal-pay-form {
+    margin-top: 18px;
+    padding: 16px;
+    border-radius: 14px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border-subtle);
+    display: grid;
+    gap: 12px;
+}
+.client-deal-pay-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+}
+.client-deal-pay-form label {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+.client-deal-pay-form input[type="number"],
+.client-deal-pay-form input[type="text"],
+.client-deal-pay-form select,
+.client-deal-pay-form input[type="file"] {
+    width: 100%;
+    padding: 9px 11px;
+    border: 1px solid var(--border-subtle);
+    border-radius: 10px;
+    background: var(--bg-card);
+    color: var(--text-primary);
+    font-family: 'Inter', sans-serif;
+    font-size: 0.85rem;
+    font-weight: 400;
+}
+.client-deal-pay-form input[type="file"] { padding: 7px 9px; font-size: 0.78rem; }
+.client-deal-pay-form input:focus,
+.client-deal-pay-form select:focus {
+    outline: none;
+    border-color: var(--accent-tint-border);
+    box-shadow: var(--accent-ring);
+}
+.client-deal-pay-form .btn { justify-self: start; }
+.client-deal-pay-note { grid-column: 1 / -1; }
+.client-deal-pay-hint { font-size: 0.74rem; color: var(--text-muted); }
+
+@media (max-width: 640px) {
+    .client-deal-money { grid-template-columns: 1fr; }
+    .client-deal-pay-grid { grid-template-columns: 1fr; }
+    .client-deal-pay-form .btn { justify-self: stretch; justify-content: center; }
+    .deal-pay-card-top { gap: 8px; }
+}
+

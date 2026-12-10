@@ -34,6 +34,10 @@
         userEmail: '',
         userName: '',
         serviceName: '',
+        // Thread tag: the service the visitor pressed "Chat With Us" on.
+        // Empty = the general conversation (and every legacy row, which
+        // has service_id = null because the column arrived later).
+        serviceId: '',
         messages: [],
         schemaReady: null,      // null = unknown, false = migration missing
         channel: null,
@@ -46,6 +50,8 @@
         adminId: null,
         adminClients: [],
         adminActiveId: null,
+        adminActiveServiceId: '',
+        adminActiveServiceName: '',
         adminMessages: [],
         adminChannel: null,
         adminSending: false,
@@ -145,6 +151,26 @@
         var value = String(url || '').trim();
         if (/^https?:\/\//i.test(value)) return value;
         return '';
+    }
+
+    // ------------------------------------------------------------
+    // THREAD IDENTITY
+    // ------------------------------------------------------------
+    // A conversation is (client, service). Rows written before
+    // 20261218_chat_service_tags.sql - and every employee/order chat -
+    // carry service_id = null and therefore live in the "General"
+    // thread, so the same screens keep working unchanged.
+    function threadKey(clientId, serviceId) {
+        return String(clientId || '') + '|' + String(serviceId || '');
+    }
+
+    function sameThread(rowServiceId, threadServiceId) {
+        return String(rowServiceId || '') === String(threadServiceId || '');
+    }
+
+    function applyThreadFilter(query, clientId, serviceId) {
+        var scoped = query.eq('client_id', clientId);
+        return serviceId ? scoped.eq('service_id', serviceId) : scoped.is('service_id', null);
     }
 
     // ------------------------------------------------------------
@@ -287,11 +313,21 @@
         var meta = user.user_metadata || {};
         state.userName = meta.name || meta.full_name || '';
         state.serviceName = serviceName || '';
+        // Never trust the argument blindly: only a UUID is stored as the tag,
+        // otherwise the thread falls back to the general conversation.
+        state.serviceId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(serviceId || ''))
+            ? String(serviceId)
+            : '';
+        if (!state.serviceId) state.serviceName = '';
 
         var title = byId('projectChatTitle');
         if (title) title.textContent = state.serviceName ? 'Chat: ' + state.serviceName : 'Talk To Us';
         var subtitle = byId('projectChatSubtitle');
-        if (subtitle) subtitle.textContent = 'Real-time chat with the Nexify Nova team · share files up to 10 MB';
+        if (subtitle) {
+            subtitle.textContent = state.serviceName
+                ? 'About ' + state.serviceName + ' · the team replies here in real time'
+                : 'Real-time chat with the Nexify Nova team · share files up to 10 MB';
+        }
 
         if (typeof window.openPageModal === 'function') window.openPageModal('projectChatModal');
         await window.loadProjectChatMessages(true);
@@ -308,11 +344,12 @@
             body.innerHTML = '<p class="nx-chat-empty"><i class="fas fa-comment-dots"></i>Loading this conversation…</p>';
         }
 
-        var res = await supabase.from('chat_messages')
+        var query = supabase.from('chat_messages')
             .select('*')
-            .eq('client_id', state.userId)
             .order('created_at', { ascending: true })
             .limit(300);
+
+        var res = await applyThreadFilter(query, state.userId, state.serviceId);
 
         if (res.error) {
             if (isMissingSchema(res.error)) {
@@ -376,11 +413,14 @@
         var supabase = client();
         if (!supabase || !state.userId) return;
         try {
-            supabase.from('chat_messages')
-                .update({ read_by_client: true })
-                .eq('client_id', state.userId)
-                .eq('is_admin', true)
-                .eq('read_by_client', false)
+            applyThreadFilter(
+                supabase.from('chat_messages')
+                    .update({ read_by_client: true })
+                    .eq('is_admin', true)
+                    .eq('read_by_client', false),
+                state.userId,
+                state.serviceId
+            )
                 .then(function () {})
                 .catch(function () {});
         } catch (err) {
@@ -409,6 +449,8 @@
                 receiver_id: null,          // any admin may answer
                 is_admin: false,
                 sender_role: 'client',
+                service_id: state.serviceId || null,
+                service_name: state.serviceName || null,
                 message: text,
                 read_by_client: true
             });
@@ -463,6 +505,8 @@
                 receiver_id: null,
                 is_admin: false,
                 sender_role: 'client',
+                service_id: state.serviceId || null,
+                service_name: state.serviceName || null,
                 message: text || '',
                 file_url: uploaded.url,
                 file_name: uploaded.name,
@@ -507,7 +551,7 @@
         if (!supabase || !state.userId || state.channel) return;
         try {
             state.channel = supabase
-                .channel('project-chat-' + state.userId)
+                .channel('project-chat-' + threadKey(state.userId, state.serviceId))
                 .on('postgres_changes', {
                     event: 'INSERT',
                     schema: 'public',
@@ -516,6 +560,10 @@
                 }, function (payload) {
                     var row = payload && payload.new;
                     if (!row) return;
+                    // The filter can only match one column, so the service tag is
+                    // compared here: a reply about another service must not jump
+                    // into this conversation.
+                    if (!sameThread(row.service_id, state.serviceId)) return;
                     // Our own insert is already on screen; only react to admin replies.
                     if (row.is_admin !== true) return;
                     scheduleReload();
@@ -544,6 +592,8 @@
         unsubscribeProjectChat();
         setUploadStatus('');
         state.messages = [];
+        state.serviceId = '';
+        state.serviceName = '';
         if (typeof window.closePageModal === 'function') window.closePageModal('projectChatModal');
     };
 
@@ -600,16 +650,22 @@
             var profile = state.adminProfiles[thread.id] || {};
             var last = thread.last || {};
             var preview = last.message ? last.message : (last.file_name ? 'Attachment: ' + last.file_name : '');
-            var active = state.adminActiveId === thread.id ? ' active' : '';
+            var isOpen = state.adminActiveId === thread.id
+                && String(state.adminActiveServiceId || '') === String(thread.serviceId || '');
+            var active = isOpen ? ' active' : '';
             return '<button type="button" class="nx-livechat-item' + active
-                + '" onclick="openAdminLiveChat(\'' + idAttr(thread.id) + '\')">'
+                + '" onclick="openAdminLiveChat(\'' + idAttr(thread.id) + '\', \'' + idAttr(thread.serviceId) + '\')">'
                 + '<span class="nx-livechat-avatar">' + esc(initials(name)) + '</span>'
                 + '<span class="nx-livechat-item-text">'
                 + '<span class="nx-livechat-name">'
                 + (thread.unread ? '<i class="nx-unread-dot"></i>' : '')
                 + esc(name) + '</span>'
                 + (profile.email ? '<span class="nx-livechat-email">' + esc(profile.email) + '</span>' : '')
-                + '<span class="nx-livechat-preview">' + esc(preview.slice(0, 72)) + '</span>'
+                + '<span class="nx-livechat-preview">'
+                + (thread.serviceName
+                    ? '<span class="nx-livechat-service"><i class="fas fa-tag"></i> ' + esc(thread.serviceName) + '</span>'
+                    : '<span class="nx-livechat-service is-general"><i class="fas fa-comments"></i> General</span>')
+                + esc(preview.slice(0, 60)) + '</span>'
                 + '</span>'
                 + '<span class="nx-livechat-time">' + esc(relativeTime(last.created_at)) + '</span>'
                 + '</button>';
@@ -624,7 +680,7 @@
         list.innerHTML = '<p class="admin-table-empty">Loading conversations…</p>';
 
         var res = await supabase.from('chat_messages')
-            .select('id, client_id, is_admin, message, file_name, created_at, read_by_admin')
+            .select('id, client_id, is_admin, message, file_name, created_at, read_by_admin, service_id, service_name')
             .not('client_id', 'is', null)
             .order('created_at', { ascending: false })
             .limit(400);
@@ -641,37 +697,67 @@
         var threads = {};
         (res.data || []).forEach(function (row) {
             if (!row.client_id) return;
-            if (!threads[row.client_id]) {
-                threads[row.client_id] = { id: row.client_id, unread: 0, last: row };
-                order.push(row.client_id);
+            var key = threadKey(row.client_id, row.service_id);
+            if (!threads[key]) {
+                threads[key] = {
+                    key: key,
+                    id: row.client_id,
+                    serviceId: row.service_id || '',
+                    serviceName: row.service_name || '',
+                    unread: 0,
+                    last: row
+                };
+                order.push(key);
             }
+            // The newest message of a thread decides its neighbour's label only
+            // when the newest one has no snapshot; keep the first non-empty name.
+            if (!threads[key].serviceName && row.service_name) threads[key].serviceName = row.service_name;
             if (row.is_admin !== true && row.read_by_admin !== true) {
-                threads[row.client_id].unread += 1;
+                threads[key].unread += 1;
             }
         });
 
-        state.adminClients = order.map(function (id) { return threads[id]; });
+        state.adminClients = order.map(function (key) { return threads[key]; });
         await loadAdminProfiles(state.adminClients.map(function (t) { return t.id; }));
         renderAdminChatList();
     };
 
-    window.openAdminLiveChat = async function (clientId) {
+    window.openAdminLiveChat = async function (clientId, serviceId) {
         var thread = byId('liveChatThread');
         var supabase = client();
         if (!thread || !supabase || !clientId) return;
 
+        // Thread = client + service tag. The tag is a UUID or nothing at all,
+        // because it is interpolated into the list's inline onclick.
+        var wanted = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(serviceId || ''))
+            ? String(serviceId)
+            : '';
+
         state.adminActiveId = clientId;
+        state.adminActiveServiceId = wanted;
+        state.adminActiveServiceName = '';
+        state.adminClients.forEach(function (t) {
+            if (t.key === threadKey(clientId, wanted)) state.adminActiveServiceName = t.serviceName || '';
+        });
+
         await loadAdminProfiles([clientId]);
 
         var profile = state.adminProfiles[clientId] || {};
         var name = profile.name || profile.email || ('Client ' + String(clientId).slice(0, 6));
         var sub = [profile.email, profile.company].filter(Boolean).join(' · ');
+        var serviceName = state.adminActiveServiceName;
+        var serviceChip = serviceName
+            ? '<span class="nx-thread-service"><i class="fas fa-tag"></i> ' + esc(serviceName) + '</span>'
+            : '<span class="nx-thread-service is-general"><i class="fas fa-comments"></i> General chat</span>';
 
         thread.innerHTML = ''
             + '<div class="nx-livechat-thread-head">'
             + '<span class="nx-livechat-avatar">' + esc(initials(name)) + '</span>'
             + '<div class="nx-livechat-thread-title"><strong>' + esc(name) + '</strong>'
-            + '<span>' + esc(sub || 'Signed-in client') + '</span></div>'
+            + '<span>' + esc(sub || 'Signed-in client') + '</span>'
+            + serviceChip + '</div>'
+            + '<button type="button" class="btn btn-primary btn-sm nx-finalize-btn" onclick="openFinalizeDeal()" title="Turn this conversation into a deal with a total, an advance and installments">'
+            + '<i class="fas fa-file-signature"></i> Finalize Deal</button>'
             + '</div>'
             + '<div class="nx-chat-body" id="adminChatBody">'
             + '<p class="nx-chat-empty"><i class="fas fa-comment-dots"></i>Loading…</p></div>'
@@ -687,7 +773,7 @@
 
         renderAdminChatList();
         await loadAdminThread();
-        subscribeAdminThread(clientId);
+        subscribeAdminThread(clientId, state.adminActiveServiceId);
     };
 
     async function loadAdminThread() {
@@ -695,11 +781,12 @@
         var supabase = client();
         if (!body || !supabase || !state.adminActiveId) return;
 
-        var res = await supabase.from('chat_messages')
+        var query = supabase.from('chat_messages')
             .select('*')
-            .eq('client_id', state.adminActiveId)
             .order('created_at', { ascending: true })
             .limit(300);
+
+        var res = await applyThreadFilter(query, state.adminActiveId, state.adminActiveServiceId);
 
         if (res.error) {
             body.innerHTML = isMissingSchema(res.error)
@@ -721,17 +808,21 @@
         var supabase = client();
         if (!supabase || !state.adminActiveId) return;
         var clientId = state.adminActiveId;
+        var key = threadKey(state.adminActiveId, state.adminActiveServiceId);
         try {
-            supabase.from('chat_messages')
-                .update({ read_by_admin: true })
-                .eq('client_id', clientId)
-                .eq('is_admin', false)
-                .eq('read_by_admin', false)
+            applyThreadFilter(
+                supabase.from('chat_messages')
+                    .update({ read_by_admin: true })
+                    .eq('is_admin', false)
+                    .eq('read_by_admin', false),
+                clientId,
+                state.adminActiveServiceId
+            )
                 .then(function () {
                     // The dot in the list is drawn from the cached thread rows, so
                     // clear it here rather than waiting for the next list refresh.
                     state.adminClients.forEach(function (t) {
-                        if (t.id === clientId) t.unread = 0;
+                        if (t.key === key) t.unread = 0;
                     });
                     renderAdminChatList();
                 })
@@ -763,6 +854,8 @@
                 receiver_id: state.adminActiveId,
                 is_admin: true,
                 sender_role: 'admin',
+                service_id: state.adminActiveServiceId || null,
+                service_name: state.adminActiveServiceName || null,
                 message: text,
                 read_by_admin: true
             });
@@ -812,6 +905,8 @@
                 receiver_id: state.adminActiveId,
                 is_admin: true,
                 sender_role: 'admin',
+                service_id: state.adminActiveServiceId || null,
+                service_name: state.adminActiveServiceName || null,
                 message: text || '',
                 file_url: uploaded.url,
                 file_name: uploaded.name,
@@ -847,13 +942,14 @@
         state.adminChannel = null;
     }
 
-    function subscribeAdminThread(clientId) {
+    function subscribeAdminThread(clientId, serviceId) {
         var supabase = client();
         if (!supabase || !clientId) return;
         unsubscribeAdminThread();
+        var wantedService = String(serviceId || '');
         try {
             state.adminChannel = supabase
-                .channel('admin-chat-' + clientId)
+                .channel('admin-chat-' + threadKey(clientId, wantedService))
                 .on('postgres_changes', {
                     event: 'INSERT',
                     schema: 'public',
@@ -862,8 +958,12 @@
                 }, function (payload) {
                     var row = payload && payload.new;
                     if (!row) return;
+                    if (!sameThread(row.service_id, wantedService)) return;
                     if (row.is_admin === true) return;          // our own reply is already rendered
-                    if (state.adminActiveId === clientId) loadAdminThread();
+                    if (state.adminActiveId === clientId
+                        && String(state.adminActiveServiceId || '') === wantedService) {
+                        loadAdminThread();
+                    }
                     window.loadAdminLiveChats();
                 })
                 .subscribe(function (status) {
@@ -875,6 +975,46 @@
             console.warn('admin chat realtime subscribe failed:', err && err.message);
         }
     }
+
+    // ------------------------------------------------------------
+    // Thread bridge for js/admin.js (Finalize Deal + payments screens)
+    // ------------------------------------------------------------
+    window.getActiveChatThread = function () {
+        return {
+            clientId: state.adminActiveId || '',
+            serviceId: state.adminActiveServiceId || '',
+            serviceName: state.adminActiveServiceName || ''
+        };
+    };
+
+    // Drops an admin-voiced note into the conversation that is currently open,
+    // used after a deal is finalized. Failures are non-fatal on purpose: the
+    // deal row already exists and must not be rolled back by a chat hiccup.
+    window.postAdminChatNotice = async function (text) {
+        var body = String(text || '').trim();
+        var supabase = client();
+        if (!body || !supabase || !state.adminActiveId) return false;
+        var adminId = await adminUserId();
+        if (!adminId) return false;
+        var error = await insertChatRow({
+            client_id: state.adminActiveId,
+            sender_id: adminId,
+            receiver_id: state.adminActiveId,
+            is_admin: true,
+            sender_role: 'admin',
+            service_id: state.adminActiveServiceId || null,
+            service_name: state.adminActiveServiceName || null,
+            message: body,
+            read_by_admin: true
+        });
+        if (error) {
+            console.warn('admin chat notice skipped:', error.message || error);
+            return false;
+        }
+        await loadAdminThread();
+        window.loadAdminLiveChats();
+        return true;
+    };
 
     // Called by switchTab('livechats') in js/admin.js.
     window.initAdminLiveChatsTab = function () {

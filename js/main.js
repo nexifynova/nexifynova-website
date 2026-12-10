@@ -733,15 +733,17 @@ function setProfileSaving(isSaving) {
 /* ---------- dashboard tabs ---------- */
 
 window.switchClientDashboard = function (tab) {
-    const key = (tab === 'deals' || tab === 'messages') ? tab : 'profile';
+    const key = (tab === 'deals' || tab === 'messages' || tab === 'mydeals') ? tab : 'profile';
     const sections = {
         profile: 'clientDashboardProfile',
         deals: 'clientDashboardDeals',
+        mydeals: 'clientDashboardMyDeals',
         messages: 'clientDashboardMessages'
     };
     const buttons = {
         profile: 'clientDashTabProfile',
         deals: 'clientDashTabDeals',
+        mydeals: 'clientDashTabMyDeals',
         messages: 'clientDashTabMessages'
     };
 
@@ -757,6 +759,7 @@ window.switchClientDashboard = function (tab) {
     });
 
     if (key === 'deals') loadClientDashboardDeals();
+    if (key === 'mydeals') loadClientMyDeals();
 };
 
 // Opens the client dashboard on a given tab. Used by the navbar dropdown, the
@@ -910,6 +913,268 @@ async function loadClientDashboardDeals() {
     list.innerHTML = html;
 }
 window.loadClientDashboardDeals = loadClientDashboardDeals;
+
+/* ---------- tab 3: my deals (finalized deals + payment proof) ----------
+   SQL: supabase/migrations/20261217_deals_and_payments.sql
+   The admin finalizes a deal from the live chat; the client uploads one
+   screenshot per payment here and the admin approves it. */
+
+const DEAL_STATUS_LABELS = { pending: 'Awaiting advance', agreed: 'Agreed', active: 'In progress', completed: 'Completed' };
+const DEAL_STATUS_ICONS = { pending: 'fa-hourglass-half', agreed: 'fa-handshake', active: 'fa-spinner', completed: 'fa-circle-check' };
+const DEAL_PAY_TYPE_LABELS = { advance: 'Advance', installment: 'Installment', full: 'Full payment' };
+const DEAL_PAY_STATUS_LABELS = { pending_approval: 'Pending approval', approved: 'Approved', rejected: 'Rejected' };
+const DEAL_PAY_STATUS_ICONS = { pending_approval: 'fa-clock', approved: 'fa-circle-check', rejected: 'fa-circle-xmark' };
+const DEAL_PROOF_BUCKET = 'payment-screenshots';
+const DEAL_PROOF_MAX_BYTES = 5 * 1024 * 1024;
+const DEALS_SQL_FILE = 'supabase/migrations/20261217_deals_and_payments.sql';
+
+function clientDealsSchemaMissing(error) {
+    if (!error) return false;
+    const code = String(error.code || '');
+    const text = String(error.message || '').toLowerCase();
+    return code === '42P01' || code === '42703'
+        || text.indexOf('does not exist') !== -1
+        || text.indexOf('could not find the table') !== -1
+        || text.indexOf('schema cache') !== -1;
+}
+
+function dealStatusPill(status) {
+    const key = String(status || 'pending').toLowerCase();
+    const safe = DEAL_STATUS_LABELS[key] ? key : 'pending';
+    return `<span class="admin-status-pill ${safe}"><i class="fas ${DEAL_STATUS_ICONS[safe]}"></i> ${DEAL_STATUS_LABELS[safe]}</span>`;
+}
+
+function dealPayStatusPill(status) {
+    const key = String(status || 'pending_approval').toLowerCase();
+    const safe = DEAL_PAY_STATUS_LABELS[key] ? key : 'pending_approval';
+    return `<span class="admin-status-pill ${safe}"><i class="fas ${DEAL_PAY_STATUS_ICONS[safe]}"></i> ${DEAL_PAY_STATUS_LABELS[safe]}</span>`;
+}
+
+async function loadClientMyDeals() {
+    const list = document.getElementById('clientMyDealsList');
+    if (!list) return;
+
+    const user = typeof getClientSessionUser === 'function' ? await getClientSessionUser() : null;
+    if (!user) {
+        list.innerHTML = '<p class="admin-table-empty">Sign in again to see your deals.</p>';
+        return;
+    }
+
+    list.innerHTML = '<p class="admin-table-empty">Loading your deals...</p>';
+
+    const dealsRes = await window.supabaseClient
+        .from('deals')
+        .select('id, service_id, service_name, total_amount, advance_amount, remaining_amount, installments_count, status, notes, created_at')
+        .eq('client_id', user.id)
+        .order('created_at', { ascending: false });
+
+    if (dealsRes.error) {
+        list.innerHTML = clientDealsSchemaMissing(dealsRes.error)
+            ? `<p class="admin-table-empty admin-table-error">Deals are not available yet. The team still has to run <code>${DEALS_SQL_FILE}</code>.</p>`
+            : `<p class="admin-table-empty admin-table-error">${escapeClientHtml(dealsRes.error.message || 'Could not load your deals.')}</p>`;
+        return;
+    }
+
+    const deals = dealsRes.data || [];
+    if (!deals.length) {
+        list.innerHTML = '<div class="client-empty-state">'
+            + '<i class="fas fa-file-signature"></i>'
+            + '<h3>No finalized deal yet</h3>'
+            + '<p>When you and the team agree on a price in the chat, the deal appears here with its total, advance and payment schedule &mdash; then you upload a screenshot for every payment.</p>'
+            + '<button type="button" class="btn btn-primary" onclick="closePageModal(\'profilePage\'); openClientServices(); return false;">'
+            + '<i class="fas fa-layer-group"></i> Browse Services</button>'
+            + '</div>';
+        return;
+    }
+
+    // Payment history is a secondary read: a failure only hides the history,
+    // it must never hide the balances the client came for.
+    const paymentsRes = await window.supabaseClient
+        .from('payments')
+        .select('id, deal_id, amount_paid, payment_type, method, client_note, screenshot_url, status, admin_note, created_at')
+        .eq('client_id', user.id)
+        .order('created_at', { ascending: false });
+    const payments = paymentsRes.error ? [] : (paymentsRes.data || []);
+
+    list.innerHTML = deals.map(deal => clientDealCard(deal, payments.filter(p => p.deal_id === deal.id))).join('');
+}
+window.loadClientMyDeals = loadClientMyDeals;
+
+// One card per deal: balances on top, payment history, then the upload form.
+// The form follows the balance, not the status: an admin who reverses an
+// approved payment (or raises the total) leaves a completed deal with money
+// still owed, and the client must be able to settle it.
+function clientDealCard(deal, payments) {
+    const total = clientNumber(deal.total_amount);
+    const advance = clientNumber(deal.advance_amount);
+    const remaining = clientNumber(deal.remaining_amount);
+    const covered = Math.max(total - remaining, 0);
+    const percent = total > 0 ? Math.min(100, Math.round((covered / total) * 100)) : 0;
+    const status = String(deal.status || 'pending').toLowerCase();
+    const canPay = remaining > 0.004;
+    const installments = Math.max(1, Math.floor(clientNumber(deal.installments_count) || 1));
+    const perInstallment = remaining > 0 ? Math.round((remaining / installments) * 100) / 100 : 0;
+    const safeId = escapeClientHtml(deal.id);
+
+    const history = payments.length
+        ? payments.map(payment => `
+            <div class="client-deal-pay-row">
+                <div class="client-deal-pay-main">
+                    <strong>${clientMoney(payment.amount_paid)}</strong>
+                    <small>${escapeClientHtml(DEAL_PAY_TYPE_LABELS[payment.payment_type] || 'Payment')} &middot; ${clientDate(payment.created_at)}${payment.method ? ' &middot; ' + escapeClientHtml(payment.method) : ''}</small>
+                    ${payment.admin_note ? `<small class="client-deal-pay-reason"><i class="fas fa-circle-info"></i> ${escapeClientHtml(payment.admin_note)}</small>` : ''}
+                </div>
+                ${dealPayStatusPill(payment.status)}
+            </div>`).join('')
+        : '<p class="client-deal-pay-empty">No payment uploaded yet.</p>';
+
+    const payForm = canPay ? `
+        <form class="client-deal-pay-form" onsubmit="submitDealPayment(event, '${safeId}')">
+            <div class="client-deal-pay-grid">
+                <label>Amount paid (PKR) *
+                    <input type="number" name="amount" min="1" step="0.01" required value="${perInstallment || Math.round(remaining * 100) / 100}" />
+                </label>
+                <label>This payment is
+                    <select name="payment_type">
+                        <option value="installment">Installment / balance</option>
+                        <option value="advance">Advance</option>
+                        <option value="full">Full payment</option>
+                    </select>
+                </label>
+                <label>Paid via
+                    <input type="text" name="method" maxlength="80" placeholder="Bank transfer, Easypaisa..." />
+                </label>
+                <label>Proof of payment *
+                    <input type="file" name="proof" accept="image/*,application/pdf" required />
+                </label>
+            </div>
+            <label class="client-deal-pay-note">Note to the team (optional)
+                <input type="text" name="client_note" maxlength="200" placeholder="Transaction id, date, bank..." />
+            </label>
+            <button type="submit" class="btn btn-primary btn-sm"><i class="fas fa-cloud-arrow-up"></i> Upload proof &amp; request approval</button>
+            <small class="client-deal-pay-hint">A screenshot or PDF up to 5&nbsp;MB. The team approves it, then the balance above updates.</small>
+        </form>` : '';
+
+    return `
+        <article class="client-deal-card">
+            <header class="client-deal-top">
+                <div>
+                    <strong>${escapeClientHtml(deal.service_name || 'General inquiry')}</strong>
+                    <small>Finalized ${clientDate(deal.created_at)}${installments > 1 ? ' &middot; ' + installments + ' installments' : ''}</small>
+                </div>
+                ${dealStatusPill(status)}
+            </header>
+            <div class="client-deal-money">
+                <div class="client-deal-money-cell"><span>Total</span><strong>${clientMoney(total)}</strong></div>
+                <div class="client-deal-money-cell"><span>Advance</span><strong>${clientMoney(advance)}</strong></div>
+                <div class="client-deal-money-cell is-balance"><span>Remaining</span><strong>${clientMoney(remaining)}</strong></div>
+            </div>
+            <div class="client-deal-progress"><span style="width:${percent}%"></span></div>
+            <small class="client-deal-progress-label">${percent}% settled${remaining > 0 && installments > 1 ? ' &middot; about ' + clientMoney(perInstallment) + ' per installment' : ''}</small>
+            ${deal.notes ? `<p class="client-deal-notes"><i class="fas fa-file-lines"></i> ${escapeClientHtml(deal.notes)}</p>` : ''}
+            <div class="client-deal-payments">
+                <h4>Payment history</h4>
+                ${history}
+            </div>
+            ${payForm}
+        </article>`;
+}
+
+// Uploads the proof first, then the payments row: a failed insert only leaves
+// an orphan object in the bucket instead of a payment pointing at nothing.
+window.submitDealPayment = async function (event, dealId) {
+    if (event) event.preventDefault();
+    const form = event && event.target ? event.target : null;
+    if (!form || !dealId) return;
+
+    const btn = form.querySelector('button[type="submit"]');
+    const original = btn ? btn.innerHTML : '';
+
+    const amount = clientNumber(form.elements.amount ? form.elements.amount.value : 0);
+    const paymentType = form.elements.payment_type ? form.elements.payment_type.value : 'installment';
+    const method = form.elements.method ? String(form.elements.method.value || '').trim() : '';
+    const clientNote = form.elements.client_note ? String(form.elements.client_note.value || '').trim() : '';
+    const proofInput = form.elements.proof;
+    const file = proofInput && proofInput.files ? proofInput.files[0] : null;
+
+    if (!isFinite(amount) || amount <= 0) {
+        if (typeof nxToast === 'function') nxToast('Enter the amount you paid.', 'error');
+        return;
+    }
+    if (['advance', 'installment', 'full'].indexOf(paymentType) === -1) {
+        if (typeof nxToast === 'function') nxToast('Choose what this payment is for.', 'error');
+        return;
+    }
+    if (!file) {
+        if (typeof nxToast === 'function') nxToast('Attach the payment screenshot or receipt.', 'error');
+        return;
+    }
+    const type = String(file.type || '').toLowerCase();
+    const looksAllowed = /^image\//.test(type) || type === 'application/pdf'
+        || /\.(png|jpe?g|webp|gif|heic|pdf)$/i.test(file.name || '');
+    if (!looksAllowed) {
+        if (typeof nxToast === 'function') nxToast('The proof must be an image or a PDF.', 'error');
+        return;
+    }
+    if (file.size > DEAL_PROOF_MAX_BYTES) {
+        if (typeof nxToast === 'function') nxToast('That file is larger than 5 MB. Please compress it first.', 'error');
+        return;
+    }
+
+    if (btn) { btn.disabled = true; btn.innerHTML = 'Uploading...'; }
+
+    try {
+        const user = await getClientSessionUser();
+        if (!user) {
+            if (typeof nxToast === 'function') nxToast('Your session expired. Sign in again to upload the proof.', 'error');
+            openPageModal('loginPage');
+            return;
+        }
+
+        // Path convention: <client uuid>/<deal uuid>/<timestamp>-<name>
+        const extension = (String(file.name || '').split('.').pop() || 'png')
+            .toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 8) || 'png';
+        const objectPath = user.id + '/' + dealId + '/' + Date.now() + '-'
+            + Math.random().toString(36).slice(2, 8) + '.' + extension;
+
+        const upload = await window.supabaseClient.storage
+            .from(DEAL_PROOF_BUCKET)
+            .upload(objectPath, file, { cacheControl: '3600', upsert: false, contentType: file.type || undefined });
+        if (upload.error) throw upload.error;
+
+        const publicUrl = window.supabaseClient.storage.from(DEAL_PROOF_BUCKET).getPublicUrl(objectPath).data.publicUrl;
+
+        // status stays pending_approval: the RLS policy refuses any other value
+        // from a client, and the balance only moves once an admin approves.
+        const insert = await window.supabaseClient.from('payments').insert([{
+            deal_id: dealId,
+            client_id: user.id,
+            amount_paid: amount,
+            payment_type: paymentType,
+            method: method || null,
+            client_note: clientNote || null,
+            screenshot_url: publicUrl,
+            status: 'pending_approval'
+        }]).select('id');
+
+        if (insert.error) throw insert.error;
+
+        if (typeof nxToast === 'function') nxToast('Proof uploaded. The team reviews it and the balance updates once approved.', 'success');
+        form.reset();
+        await loadClientMyDeals();
+    } catch (err) {
+        const message = clientDealsSchemaMissing(err)
+            ? 'Payments are not available yet. The team still has to run ' + DEALS_SQL_FILE + '.'
+            : (err && err.message ? err.message : 'Could not upload the payment proof.');
+        if (typeof nxToast === 'function') nxToast(message, 'error');
+        console.error('deal payment upload failed:', err);
+    } finally {
+        if (btn) { btn.disabled = false; btn.innerHTML = original; }
+    }
+};
+
+
+
 
 const regForm = document.getElementById('registerForm');
 if(regForm) {
