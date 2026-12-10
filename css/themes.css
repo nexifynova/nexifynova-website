@@ -1,0 +1,799 @@
+/* ============================================================
+   css/themes.css
+   ------------------------------------------------------------
+   THREE-THEME DESIGN SYSTEM for Nexify Nova.
+
+       .theme-modern   → light, crisp, blue (default)
+       .theme-classic  → black canvas, gold accents, serif type
+       .theme-vibrant  → deep purple, neon pink + teal gradients
+
+   HOW IT FITS TOGETHER
+   --------------------
+   1. Each theme only declares CANONICAL tokens (--bg-color,
+      --surface-color, --primary-accent, fonts, chrome, radii …).
+   2. A single ALIAS layer maps every variable name that
+      css/style.css + css/pages.css already read (--bg-primary,
+      --text-primary, --accent, --accent-gold, --border-subtle …)
+      onto those canonical tokens. That is why the base stylesheets
+      never had to be rewritten: they simply resolve to the active
+      theme.
+   3. COMPONENT BINDINGS re-declare the handful of rules that
+      still carry literal colours (navbar glass, hero gradient and
+      glows, button hovers, footer accent, lightbox, modal close).
+   4. PER-THEME AESTHETICS add the character that colour alone
+      cannot carry (serif display type, hairline gold frames,
+      gradient borders / pill radii).
+   5. The THEME SWITCHER control lives at the bottom of the file.
+
+   The theme class is written on <html> by the inline bootstrap in
+   index.html (before first paint, so no flash) and mirrored onto
+   <body> by js/theme.js — both selectors below are therefore valid.
+
+   Load order: style.css → pages.css → services-chat.css →
+   themes.css → routes.css
+   ============================================================ */
+
+/* ============================================================
+   1. THEME TOKENS — MODERN TECH (default)
+   ============================================================ */
+:root,
+.theme-modern {
+    /* ---- canonical tokens (the ones a new theme must define) ---- */
+    --bg-color: #f8f9fa;
+    --surface-color: #ffffff;
+    --text-color: #0f172a;
+    --primary-accent: #2563eb;
+    --font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-heading: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+
+    /* ---- supporting surfaces ---- */
+    --surface-alt-color: #f8fafc;
+    --well-color: #f1f5f9;
+    --tint-color: #eff6ff;
+    --body-color: #334155;
+    --muted-color: #64748b;
+    --placeholder-color: #94a3b8;
+    --accent-strong: #1d4ed8;
+    --accent-alt: #0ea5e9;
+    --accent-border-color: #bfdbfe;
+    --accent-soft-color: rgba(37, 99, 235, 0.10);
+    --on-accent: #ffffff;
+    --border-color: #e2e8f0;
+    --border-strong-color: #cbd5e1;
+    --border-hover-color: #94a3b8;
+    --selection-bg: rgba(37, 99, 235, 0.18);
+
+    /* ---- chrome: navbar, hero, footer, lightbox ---- */
+    --nav-bg: rgba(255, 255, 255, 0.90);
+    --hero-bg: linear-gradient(180deg, #ffffff 0%, #eff6ff 100%);
+    --hero-glow-strong: rgba(37, 99, 235, 0.06);
+    --hero-glow-soft: rgba(37, 99, 235, 0.04);
+    --particle-color: 37, 99, 235;
+    --footer-bg: #0f172a;
+    --footer-heading: #ffffff;
+    --footer-text: #94a3b8;
+    --footer-divider: #1e293b;
+    --footer-accent: #60a5fa;
+    --footer-social-bg: rgba(255, 255, 255, 0.06);
+    --footer-social-color: #cbd5e1;
+    --lightbox-bg: rgba(248, 249, 250, 0.97);
+    --star-color: #f59e0b;
+
+    /* ---- buttons ---- */
+    --btn-radius: 8px;
+    --btn-primary-bg: var(--primary-accent);
+    --btn-primary-bg-hover: var(--accent-strong);
+    --btn-primary-color: #ffffff;
+    --btn-outline-bg: #ffffff;
+    --btn-outline-bg-hover: #f8fafc;
+    --btn-outline-color: #0f172a;
+    --btn-outline-border: #cbd5e1;
+    --btn-outline-border-hover: #94a3b8;
+
+    /* ---- radii / elevation ---- */
+    --radius-sm: 8px;
+    --radius-md: 12px;
+    --radius-lg: 16px;
+    --radius-xl: 24px;
+    --shadow-card: 0 4px 20px -2px rgba(15, 23, 42, 0.06);
+    --shadow-lift: 0 12px 28px -4px rgba(15, 23, 42, 0.10);
+    --shadow-pop: 0 16px 40px -12px rgba(15, 23, 42, 0.18);
+    --shadow-glow: 0 0 60px rgba(37, 99, 235, 0.07);
+    --accent-glow: 0 8px 24px -6px rgba(37, 99, 235, 0.45);
+    --scrim: rgba(203, 213, 225, 0.72);
+
+    /* ---- semantic ---- */
+    --success: #059669;
+    --success-bg: #ecfdf5;
+    --success-border: #a7f3d0;
+    --danger: #dc2626;
+    --danger-bg: #fef2f2;
+    --danger-border: #fecaca;
+    --warning: #d97706;
+    --warning-bg: #fffbeb;
+    --warning-border: #fde68a;
+}
+
+/* ============================================================
+   2. THEME TOKENS — CLASSIC DARK (black + gold, serif)
+   ============================================================ */
+.theme-classic {
+    /* ---- canonical tokens ---- */
+    --bg-color: #0b0a08;
+    --surface-color: #14120e;
+    --text-color: #f6f1e4;
+    --primary-accent: #d4af37;
+    --font-family: 'Lora', Georgia, 'Times New Roman', serif;
+    --font-heading: 'Playfair Display', Georgia, 'Times New Roman', serif;
+
+    /* ---- supporting surfaces ---- */
+    --surface-alt-color: #1a1712;
+    --well-color: #201c15;
+    --tint-color: rgba(212, 175, 55, 0.12);
+    --body-color: #cfc7b4;
+    --muted-color: #9b917e;
+    --placeholder-color: #7d7463;
+    --accent-strong: #e8c85c;
+    --accent-alt: #b8932c;
+    --accent-border-color: rgba(212, 175, 55, 0.42);
+    --accent-soft-color: rgba(212, 175, 55, 0.14);
+    --on-accent: #12100a;
+    --border-color: rgba(212, 175, 55, 0.20);
+    --border-strong-color: rgba(212, 175, 55, 0.34);
+    --border-hover-color: #d4af37;
+    --selection-bg: rgba(212, 175, 55, 0.28);
+
+    /* ---- chrome ---- */
+    --nav-bg: rgba(11, 10, 8, 0.92);
+    --hero-bg:
+        radial-gradient(circle at 78% 12%, rgba(212, 175, 55, 0.16) 0%, transparent 55%),
+        radial-gradient(circle at 12% 82%, rgba(212, 175, 55, 0.08) 0%, transparent 58%),
+        linear-gradient(165deg, #0b0a08 0%, #17130b 55%, #0b0a08 100%);
+    --hero-glow-strong: rgba(212, 175, 55, 0.16);
+    --hero-glow-soft: rgba(212, 175, 55, 0.10);
+    --particle-color: 212, 175, 55;
+    --footer-bg: #070605;
+    --footer-heading: #f6f1e4;
+    --footer-text: #9b917e;
+    --footer-divider: rgba(212, 175, 55, 0.18);
+    --footer-accent: #d4af37;
+    --footer-social-bg: rgba(212, 175, 55, 0.10);
+    --footer-social-color: #e8c85c;
+    --lightbox-bg: rgba(8, 7, 5, 0.96);
+    --star-color: #d4af37;
+
+    /* ---- buttons ---- */
+    --btn-radius: 2px;
+    --btn-primary-bg: linear-gradient(135deg, #d4af37 0%, #f0d675 100%);
+    --btn-primary-bg-hover: linear-gradient(135deg, #e8c85c 0%, #ffe9a3 100%);
+    --btn-primary-color: #12100a;
+    --btn-outline-bg: transparent;
+    --btn-outline-bg-hover: rgba(212, 175, 55, 0.12);
+    --btn-outline-color: #f6f1e4;
+    --btn-outline-border: rgba(212, 175, 55, 0.45);
+    --btn-outline-border-hover: #d4af37;
+
+    /* ---- radii / elevation ---- */
+    --radius-sm: 2px;
+    --radius-md: 4px;
+    --radius-lg: 6px;
+    --radius-xl: 10px;
+    --shadow-card: 0 10px 30px -18px rgba(0, 0, 0, 0.9);
+    --shadow-lift: 0 18px 44px -18px rgba(0, 0, 0, 0.95);
+    --shadow-pop: 0 26px 60px -18px rgba(0, 0, 0, 0.95);
+    --shadow-glow: 0 0 70px rgba(212, 175, 55, 0.10);
+    --accent-glow: 0 10px 30px -10px rgba(212, 175, 55, 0.55);
+    --scrim: rgba(5, 4, 3, 0.78);
+
+    /* ---- semantic ---- */
+    --success: #7dd3a0;
+    --success-bg: rgba(125, 211, 160, 0.12);
+    --success-border: rgba(125, 211, 160, 0.38);
+    --danger: #f08a8a;
+    --danger-bg: rgba(240, 138, 138, 0.12);
+    --danger-border: rgba(240, 138, 138, 0.38);
+    --warning: #eab308;
+    --warning-bg: rgba(234, 179, 8, 0.12);
+    --warning-border: rgba(234, 179, 8, 0.38);
+}
+
+/* ============================================================
+   3. THEME TOKENS — VIBRANT (deep purple + neon gradient)
+   ============================================================ */
+.theme-vibrant {
+    /* ---- canonical tokens ---- */
+    --bg-color: #14092e;
+    --surface-color: #1e1145;
+    --text-color: #ffffff;
+    --primary-accent: #ff2d95;
+    --font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-heading: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+
+    /* ---- supporting surfaces ---- */
+    --surface-alt-color: #261657;
+    --well-color: #2b1a63;
+    --tint-color: rgba(255, 45, 149, 0.16);
+    --body-color: #e6dcff;
+    --muted-color: #b7a8e6;
+    --placeholder-color: #9b8ad4;
+    --accent-strong: #ff5fae;
+    --accent-alt: #00e5c0;
+    --accent-border-color: rgba(255, 45, 149, 0.45);
+    --accent-soft-color: rgba(255, 45, 149, 0.18);
+    --on-accent: #14092e;
+    --border-color: rgba(255, 255, 255, 0.14);
+    --border-strong-color: rgba(255, 255, 255, 0.24);
+    --border-hover-color: rgba(0, 229, 192, 0.55);
+    --selection-bg: rgba(0, 229, 192, 0.35);
+
+    /* ---- chrome ---- */
+    --nav-bg: rgba(20, 9, 46, 0.88);
+    --hero-bg:
+        radial-gradient(circle at 82% 8%, rgba(255, 45, 149, 0.34) 0%, transparent 52%),
+        radial-gradient(circle at 8% 88%, rgba(0, 229, 192, 0.24) 0%, transparent 55%),
+        linear-gradient(160deg, #14092e 0%, #24104f 55%, #14092e 100%);
+    --hero-glow-strong: rgba(255, 45, 149, 0.28);
+    --hero-glow-soft: rgba(0, 229, 192, 0.20);
+    --particle-color: 0, 229, 192;
+    --footer-bg: #0d0524;
+    --footer-heading: #ffffff;
+    --footer-text: #b7a8e6;
+    --footer-divider: rgba(255, 255, 255, 0.12);
+    --footer-accent: #00e5c0;
+    --footer-social-bg: rgba(255, 255, 255, 0.08);
+    --footer-social-color: #e6dcff;
+    --lightbox-bg: rgba(10, 4, 24, 0.94);
+    --star-color: #ffd166;
+
+    /* ---- buttons ---- */
+    --btn-radius: 999px;
+    --btn-primary-bg: linear-gradient(135deg, #ff2d95 0%, #ff5fae 45%, #00e5c0 100%);
+    --btn-primary-bg-hover: linear-gradient(135deg, #ff5fae 0%, #ff2d95 50%, #14f5d0 100%);
+    --btn-primary-color: #14092e;
+    --btn-outline-bg: rgba(255, 255, 255, 0.04);
+    --btn-outline-bg-hover: rgba(255, 255, 255, 0.12);
+    --btn-outline-color: #ffffff;
+    --btn-outline-border: rgba(255, 255, 255, 0.28);
+    --btn-outline-border-hover: #00e5c0;
+
+    /* ---- radii / elevation ---- */
+    --radius-sm: 14px;
+    --radius-md: 20px;
+    --radius-lg: 28px;
+    --radius-xl: 36px;
+    --shadow-card: 0 18px 40px -24px rgba(0, 0, 0, 0.85);
+    --shadow-lift: 0 28px 60px -22px rgba(255, 45, 149, 0.45);
+    --shadow-pop: 0 32px 70px -20px rgba(0, 0, 0, 0.80);
+    --shadow-glow: 0 0 90px rgba(0, 229, 192, 0.12);
+    --accent-glow: 0 12px 32px -8px rgba(255, 45, 149, 0.65);
+    --scrim: rgba(8, 3, 20, 0.78);
+
+    /* ---- semantic ---- */
+    --success: #5eead4;
+    --success-bg: rgba(20, 245, 208, 0.14);
+    --success-border: rgba(20, 245, 208, 0.38);
+    --danger: #fda4af;
+    --danger-bg: rgba(244, 63, 94, 0.16);
+    --danger-border: rgba(244, 63, 94, 0.40);
+    --warning: #fcd34d;
+    --warning-bg: rgba(251, 191, 36, 0.14);
+    --warning-border: rgba(251, 191, 36, 0.40);
+}
+
+/* ============================================================
+   4. ALIAS LAYER — the names css/style.css + css/pages.css read
+   ------------------------------------------------------------
+   var() is resolved where it is *used*, so these aliases follow
+   whichever theme block above is active on the same element.
+   ============================================================ */
+:root,
+.theme-modern,
+.theme-classic,
+.theme-vibrant {
+    /* ---------- surfaces ---------- */
+    --bg-primary: var(--bg-color);
+    --bg-secondary: var(--surface-color);
+    --bg-card: var(--surface-color);
+    --bg-card-hover: var(--surface-alt-color);
+    --bg-elevated: var(--surface-alt-color);
+    --bg-subtle: var(--well-color);
+    --bg-tint: var(--tint-color);
+
+    /* ---------- text ---------- */
+    --text-primary: var(--text-color);
+    --text-secondary: var(--body-color);
+    --text-muted: var(--muted-color);
+    --text-inverse: var(--on-accent);
+
+    /* ---------- accent ---------- */
+    --accent: var(--primary-accent);
+    --accent-hover: var(--accent-strong);
+    --accent-tint: var(--tint-color);
+    --accent-tint-border: var(--accent-border-color);
+    --accent-soft: var(--accent-soft-color);
+    --accent-ring: 0 0 0 3px var(--accent-soft-color);
+
+    /* Legacy gold names — still referenced by older rules. */
+    --accent-gold: var(--primary-accent);
+    --accent-gold-light: var(--accent-strong);
+    --accent-gold-dark: var(--primary-accent);
+
+    /* ---------- borders ---------- */
+    --border-subtle: var(--border-color);
+    --border-medium: var(--border-strong-color);
+}
+
+/* Native controls / scrollbars / form widgets follow the theme. */
+:root.theme-classic,
+:root.theme-vibrant {
+    color-scheme: dark;
+}
+
+/* ============================================================
+   5. COMPONENT BINDINGS
+   ------------------------------------------------------------
+   Exactly the rules in style.css that still ship literal colours.
+   Same specificity, later in the cascade → they win without ever
+   editing the base stylesheet.
+   ============================================================ */
+
+/* ---- page + inputs ---- */
+body {
+    font-family: var(--font-family);
+    background: var(--bg-primary);
+    color: var(--text-secondary);
+    transition: background-color 0.35s ease, color 0.35s ease;
+}
+::selection {
+    background: var(--selection-bg);
+    color: var(--text-primary);
+}
+::placeholder {
+    color: var(--placeholder-color);
+}
+.form-group input,
+.form-group textarea,
+input,
+textarea,
+select {
+    font-family: var(--font-family);
+}
+
+/* ---- navbar ---- */
+.navbar {
+    background: var(--nav-bg);
+    border-bottom: 1px solid var(--border-subtle);
+}
+.nav-links a {
+    font-family: var(--font-family);
+}
+.dropdown-menu {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    box-shadow: var(--shadow-pop);
+}
+.dropdown-menu a:hover {
+    background: var(--bg-card-hover);
+    color: var(--accent);
+}
+
+/* ---- hero ---- */
+.hero {
+    background: var(--hero-bg);
+    border-bottom: 1px solid var(--border-subtle);
+}
+.hero::before {
+    background: radial-gradient(circle, var(--hero-glow-strong) 0%, transparent 70%);
+}
+.hero::after {
+    background: radial-gradient(circle, var(--hero-glow-soft) 0%, transparent 70%);
+}
+.hero .subtitle {
+    color: var(--text-secondary);
+}
+.hero-badge {
+    font-family: var(--font-family);
+}
+
+/* ---- buttons ---- */
+.btn {
+    border-radius: var(--btn-radius);
+    font-family: var(--font-family);
+}
+.btn-primary {
+    background: var(--btn-primary-bg);
+    color: var(--btn-primary-color);
+    border-color: transparent;
+}
+.btn-primary:hover {
+    background: var(--btn-primary-bg-hover);
+    color: var(--btn-primary-color);
+    border-color: transparent;
+}
+.btn-outline {
+    background: var(--btn-outline-bg);
+    color: var(--btn-outline-color);
+    border: 1px solid var(--btn-outline-border);
+}
+.btn-outline:hover {
+    background: var(--btn-outline-bg-hover);
+    color: var(--btn-outline-color);
+    border-color: var(--btn-outline-border-hover);
+}
+.btn-filter {
+    font-family: var(--font-family);
+}
+
+/* ---- cards / sections ---- */
+.service-card,
+.showcase-card,
+.project-card,
+.blog-card,
+.testimonial-card,
+.contact-form,
+.contact-info-box {
+    transition: transform 0.25s ease, border-color 0.25s ease,
+                box-shadow 0.25s ease, background 0.3s ease;
+}
+.testimonial-card .stars {
+    color: var(--star-color);
+}
+.testimonial-card blockquote {
+    color: var(--text-secondary);
+}
+.cta-section .cta-desc {
+    color: var(--text-secondary);
+}
+.section-divider {
+    background: linear-gradient(90deg, var(--accent), var(--accent-alt));
+}
+
+/* ---- footer ---- */
+.footer {
+    background: var(--footer-bg);
+    color: var(--footer-text);
+    border-top: 1px solid var(--footer-divider);
+}
+.footer .footer-brand span {
+    color: var(--footer-accent);
+}
+.footer .social-links a {
+    background: var(--footer-social-bg);
+    color: var(--footer-social-color);
+    border: 1px solid var(--footer-divider);
+}
+.footer .social-links a:hover {
+    background: var(--accent);
+    color: var(--on-accent);
+    border-color: var(--accent);
+}
+.footer .footer-tagline {
+    color: var(--footer-text);
+}
+
+/* ---- overlays / modals ---- */
+.lightbox {
+    background: var(--lightbox-bg);
+}
+.page-modal {
+    background: var(--bg-primary);
+}
+.page-modal .modal-close-btn {
+    background: var(--nav-bg);
+    color: var(--text-secondary);
+    border: 1px solid var(--border-subtle);
+}
+.page-modal .modal-close-btn:hover {
+    background: var(--accent);
+    color: var(--text-inverse);
+    border-color: var(--accent);
+}
+
+/* ============================================================
+   6. PER-THEME AESTHETICS
+   ------------------------------------------------------------
+   Colour alone cannot separate the three designs; typography,
+   radii and framing do the rest.
+   ============================================================ */
+
+/* ---------- shared typography bindings ---------- */
+h1, h2, h3, h4, h5, h6,
+.heading,
+.section-title,
+.brand-name,
+.btn {
+    font-family: var(--font-heading);
+}
+body,
+p,
+.nav-links a,
+.section-desc,
+input,
+textarea,
+select,
+button {
+    font-family: var(--font-family);
+}
+.brand-tagline,
+.hero-badge,
+.btn-filter {
+    letter-spacing: 0.06em;
+}
+
+/* ---------- MODERN TECH: clean, geometric, soft ---------- */
+.theme-modern .section-title span,
+:root:not(.theme-classic):not(.theme-vibrant) .section-title span {
+    background: linear-gradient(100deg, var(--accent), var(--accent-alt));
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+}
+.theme-modern .project-card,
+.theme-modern .blog-card,
+.theme-modern .service-card {
+    backdrop-filter: none;
+}
+
+/* ---------- CLASSIC DARK: editorial serif + gold hairlines ---------- */
+.theme-classic .brand-name,
+.theme-classic .section-title,
+.theme-classic .route-hero .route-title {
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+}
+.theme-classic .section-title {
+    font-size: clamp(1.7rem, 2.9vw, 2.35rem);
+}
+.theme-classic .section-title span {
+    font-style: italic;
+    text-transform: none;
+    letter-spacing: 0.01em;
+}
+.theme-classic .section-desc {
+    font-style: italic;
+}
+.theme-classic .section-divider {
+    height: 1px;
+    width: 90px;
+    background: linear-gradient(90deg, transparent, var(--accent), transparent);
+}
+.theme-classic .nav-links a {
+    font-family: var(--font-family);
+    font-size: 0.76rem;
+    letter-spacing: 0.10em;
+    text-transform: uppercase;
+    border-radius: 0;
+}
+.theme-classic .btn {
+    text-transform: uppercase;
+    letter-spacing: 0.12em;
+    font-size: 0.8rem;
+    font-weight: 600;
+}
+.theme-classic .service-card,
+.theme-classic .showcase-card,
+.theme-classic .project-card,
+.theme-classic .blog-card,
+.theme-classic .testimonial-card,
+.theme-classic .contact-form,
+.theme-classic .contact-info-box {
+    border: 1px solid var(--border-color);
+    background: linear-gradient(180deg, var(--surface-color) 0%, var(--bg-color) 100%);
+}
+.theme-classic .service-card:hover,
+.theme-classic .showcase-card:hover,
+.theme-classic .project-card:hover,
+.theme-classic .blog-card:hover,
+.theme-classic .testimonial-card:hover {
+    border-color: var(--accent);
+}
+.theme-classic .testimonial-card blockquote {
+    font-style: italic;
+    font-size: 1rem;
+    line-height: 1.85;
+}
+.theme-classic .testimonial-card .avatar,
+.theme-classic .btn-filter {
+    border-radius: 0;
+}
+.theme-classic .hero-badge {
+    border-radius: 0;
+    background: transparent;
+    border: 1px solid var(--accent-border-color);
+    color: var(--accent);
+}
+.theme-classic .hero h1 {
+    font-weight: 600;
+    letter-spacing: 0.01em;
+}
+.theme-classic .hero h1 span {
+    font-style: italic;
+}
+.theme-classic .footer .footer-brand {
+    letter-spacing: 0.16em;
+}
+.theme-classic .theme-switcher {
+    border-radius: 0;
+}
+.theme-classic .theme-btn {
+    border-radius: 0;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+}
+
+/* ---------- VIBRANT: neon gradients, pill radii, glow ---------- */
+.theme-vibrant .section-title span,
+.theme-vibrant .hero h1 span {
+    background: linear-gradient(100deg, var(--accent), var(--accent-alt));
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+}
+.theme-vibrant .section-title {
+    letter-spacing: -0.03em;
+    font-weight: 800;
+}
+.theme-vibrant .hero-badge {
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid var(--accent-border-color);
+    color: var(--accent);
+}
+.theme-vibrant .service-card,
+.theme-vibrant .showcase-card,
+.theme-vibrant .project-card,
+.theme-vibrant .blog-card,
+.theme-vibrant .testimonial-card,
+.theme-vibrant .contact-form,
+.theme-vibrant .contact-info-box {
+    background: linear-gradient(180deg, var(--surface-color) 0%, var(--surface-alt-color) 100%);
+    border: 1px solid var(--border-color);
+    box-shadow: var(--shadow-card);
+}
+.theme-vibrant .service-card:hover,
+.theme-vibrant .showcase-card:hover,
+.theme-vibrant .project-card:hover,
+.theme-vibrant .blog-card:hover,
+.theme-vibrant .testimonial-card:hover {
+    border-color: var(--accent-border-color);
+    box-shadow: var(--shadow-lift);
+}
+.theme-vibrant .btn-filter.active {
+    background: var(--btn-primary-bg);
+    color: var(--btn-primary-color);
+    border-color: transparent;
+}
+.theme-vibrant .filter-bar .btn-filter {
+    background: rgba(255, 255, 255, 0.05);
+    border-color: var(--border-color);
+}
+.theme-vibrant .nav-links a {
+    border-radius: 999px;
+}
+.theme-vibrant .footer .footer-brand span {
+    background: linear-gradient(100deg, var(--accent), var(--accent-alt));
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+}
+.theme-vibrant .footer {
+    border-top: 1px solid var(--footer-divider);
+    box-shadow: 0 -30px 80px -40px rgba(255, 45, 149, 0.55);
+}
+.theme-vibrant .theme-switcher {
+    background: rgba(255, 255, 255, 0.06);
+    border-color: var(--border-color);
+}
+
+/* ============================================================
+   7. THEME SWITCHER (navbar control)
+   ------------------------------------------------------------
+   Markup (index.html):
+     <div class="theme-switcher" role="group" aria-label="Colour theme">
+       <button class="theme-btn" data-theme-option="modern"
+               aria-pressed="true"><span class="theme-swatch
+               theme-swatch-modern"></span><span class="theme-label">
+               Modern</span></button>
+       …
+     </div>
+   js/theme.js keeps aria-pressed / .is-active in sync.
+   ============================================================ */
+.theme-switcher {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 4px;
+    border: 1px solid var(--border-subtle);
+    border-radius: 999px;
+    background: var(--bg-subtle);
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+.theme-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 12px;
+    border: 1px solid transparent;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--text-muted);
+    font-family: var(--font-family);
+    font-size: 0.74rem;
+    font-weight: 600;
+    line-height: 1;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background var(--transition), color var(--transition), border-color var(--transition);
+}
+.theme-btn:hover {
+    color: var(--text-primary);
+    background: var(--bg-card-hover);
+}
+.theme-btn:focus-visible {
+    outline: none;
+    box-shadow: var(--accent-ring);
+}
+.theme-btn[aria-pressed="true"] {
+    background: var(--bg-card);
+    border-color: var(--accent-tint-border);
+    color: var(--accent);
+    box-shadow: var(--shadow-card);
+}
+.theme-btn .theme-swatch {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    border: 1px solid rgba(0, 0, 0, 0.18);
+    flex: 0 0 12px;
+}
+/* Per-option swatch: each theme's own colour story. */
+.theme-swatch-modern  { background: linear-gradient(135deg, #ffffff 0 50%, #2563eb 50% 100%); }
+.theme-swatch-classic { background: linear-gradient(135deg, #0b0a08 0 50%, #d4af37 50% 100%); }
+.theme-swatch-vibrant { background: linear-gradient(135deg, #ff2d95 0 50%, #00e5c0 50% 100%); }
+
+.navbar-tools {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-left: 14px;
+}
+/* Screen-reader only live region ("Modern Tech theme active."). */
+.sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+@media (max-width: 1024px) {
+    .theme-btn .theme-label { display: none; }
+    .theme-btn { padding: 8px; }
+}
+@media (max-width: 768px) {
+    .navbar-tools { margin-left: 0; gap: 8px; }
+    .theme-switcher { padding: 3px; }
+}
+@media (max-width: 420px) {
+    .theme-btn { padding: 7px; }
+    .theme-btn .theme-swatch { width: 14px; height: 14px; flex-basis: 14px; }
+}
+
+/* ============================================================
+   8. MOTION PREFERENCES
+   ============================================================ */
+@media (prefers-reduced-motion: reduce) {
+    body, .navbar, .btn, .service-card, .showcase-card, .project-card,
+    .blog-card, .testimonial-card, .theme-btn, .nx-service-card {
+        transition: none !important;
+    }
+}
+
+
+
+
+

@@ -4,6 +4,23 @@
   ],
   "rewrites": [
     { "source": "/admin", "destination": "/index.html" },
-    { "source": "/reset-password", "destination": "/reset-password.html" }
+    { "source": "/reset-password", "destination": "/reset-password.html" },
+
+    { "source": "/services", "destination": "/index.html" },
+    { "source": "/portfolio", "destination": "/index.html" },
+    { "source": "/projects", "destination": "/index.html" },
+    { "source": "/testimonials", "destination": "/index.html" },
+    { "source": "/blog", "destination": "/index.html" },
+    { "source": "/contact", "destination": "/index.html" },
+
+    { "source": "/home", "destination": "/index.html" },
+    { "source": "/showcase", "destination": "/index.html" },
+    { "source": "/solutions", "destination": "/index.html" },
+    { "source": "/work", "destination": "/index.html" },
+    { "source": "/case-studies", "destination": "/index.html" },
+    { "source": "/reviews", "destination": "/index.html" },
+    { "source": "/insights", "destination": "/index.html" },
+    { "source": "/articles", "destination": "/index.html" },
+    { "source": "/get-in-touch", "destination": "/index.html" }
   ]
 }

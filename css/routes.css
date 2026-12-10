@@ -1,0 +1,193 @@
+/* ============================================================
+   css/routes.css
+   ------------------------------------------------------------
+   Clean-URL routing chrome (see js/router.js).
+
+   The site is a single static document that also has to answer
+   on /services, /portfolio, /projects, /testimonials, /blog and
+   /contact. The router sets  <body data-route="…">  and this
+   file decides which <section data-route-section="…"> is on
+   screen, so no hash fragments are needed for navigation.
+
+   Progressive enhancement: without JavaScript nothing is
+   hidden — the visitor simply gets the full one-page site.
+   ============================================================ */
+
+/* ---------- STICKY SITE HEADER (semantic <header> wrapper) ---------- */
+.site-header {
+    position: sticky;
+    top: 0;
+    z-index: 1000;
+    display: block;
+}
+/* The navbar is sticky on its own on sub-pages/modals; inside the
+   header wrapper the wrapper does the sticking. */
+.site-header > .navbar {
+    position: relative;
+    top: auto;
+    z-index: auto;
+}
+
+/* ---------- SKIP LINK (keyboard / screen-reader users) ---------- */
+.skip-link {
+    position: absolute;
+    left: -9999px;
+    top: 0;
+    z-index: 3200;
+    padding: 12px 20px;
+    background: var(--accent);
+    color: var(--text-inverse);
+    font-family: var(--font-family);
+    font-weight: 700;
+    font-size: 0.9rem;
+    border-radius: 0 0 var(--btn-radius) 0;
+    box-shadow: var(--shadow-pop);
+}
+.skip-link:focus {
+    left: 0;
+    outline: 2px solid var(--text-inverse);
+    outline-offset: 2px;
+}
+main:focus { outline: none; }
+
+/* ---------- ROUTE VISIBILITY ----------
+   Only active once the router has booted (html.route-ready), so a
+   no-JS visitor still sees the whole page.
+
+   These rules only ever *hide* the sections that do not belong to the
+   current route — never the reverse — so each section keeps whatever
+   display value its own component CSS gives it (flex/grid/block) and
+   the home page stays a full one-page site. */
+html.route-ready body[data-route="services"] main > [data-route-section]:not([data-route-section="services"]),
+html.route-ready body[data-route="portfolio"] main > [data-route-section]:not([data-route-section="portfolio"]),
+html.route-ready body[data-route="projects"] main > [data-route-section]:not([data-route-section="projects"]),
+html.route-ready body[data-route="testimonials"] main > [data-route-section]:not([data-route-section="testimonials"]),
+html.route-ready body[data-route="blog"] main > [data-route-section]:not([data-route-section="blog"]),
+html.route-ready body[data-route="contact"] main > [data-route-section]:not([data-route-section="contact"]) {
+    display: none;
+}
+
+/* A section switched off in the admin panel always wins, because
+   js/site-settings.js writes an inline display:none on it. Nothing to
+   do here — the rules above are plain stylesheet declarations. */
+
+/* ---------- PER-ROUTE PAGE HEADER (owns the <h1>) ---------- */
+.route-hero {
+    display: none;
+    padding: 6px 0 30px;
+    margin: 0 0 34px;
+    border-bottom: 1px solid var(--border-subtle);
+}
+html.route-ready body[data-route]:not([data-route="home"]) .route-hero[data-route-for] {
+    display: block;
+}
+.route-hero .route-breadcrumb ol {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    list-style: none;
+    margin: 0 0 14px;
+    padding: 0;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--text-muted);
+}
+.route-hero .route-breadcrumb li {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+.route-hero .route-breadcrumb li + li::before {
+    content: "/";
+    color: var(--border-medium);
+    font-weight: 400;
+}
+.route-hero .route-breadcrumb a {
+    color: var(--accent);
+    text-decoration: none;
+}
+.route-hero .route-breadcrumb a:hover { text-decoration: underline; }
+
+.route-hero .route-title {
+    font-family: var(--font-heading);
+    font-size: clamp(1.8rem, 3.4vw, 2.7rem);
+    font-weight: 700;
+    line-height: 1.15;
+    letter-spacing: -0.025em;
+    color: var(--text-primary);
+    margin: 0 0 12px;
+}
+.route-hero .route-lead {
+    max-width: 780px;
+    margin: 0;
+    font-size: 1.02rem;
+    line-height: 1.7;
+    color: var(--text-secondary);
+}
+.theme-classic .route-hero .route-title {
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    font-weight: 600;
+}
+.theme-vibrant .route-hero .route-title {
+    font-weight: 800;
+    letter-spacing: -0.035em;
+}
+
+/* ---------- ACTIVE NAV ITEM ---------- */
+#navbar .nav-links a[aria-current="page"] {
+    color: var(--accent);
+    text-decoration: underline;
+    text-underline-offset: 6px;
+    text-decoration-thickness: 2px;
+}
+
+/* ---------- NAVBAR TOOLS (theme switcher slot) ---------- */
+.navbar-bottom-row { gap: 10px; }
+.navbar-bottom-row > .navbar-tools { flex: 0 0 auto; }
+
+/* ---------- FOOTER SITEMAP LINKS ---------- */
+.footer .footer-nav {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 6px 22px;
+    margin: 18px 0 4px;
+}
+.footer .footer-nav a {
+    color: var(--text-secondary);
+    font-size: 0.86rem;
+    font-weight: 500;
+    text-decoration: none;
+    transition: color var(--transition);
+}
+.footer .footer-nav a:hover,
+.footer .footer-nav a:focus-visible {
+    color: var(--footer-accent, var(--accent));
+    text-decoration: underline;
+    text-underline-offset: 4px;
+}
+
+/* ---------- CTA BAND BUTTON ---------- */
+.cta-section .cta-actions {
+    margin: 28px 0 0;
+    text-align: center;
+}
+
+html { scroll-padding-top: 150px; }
+main > section[id] { scroll-margin-top: 150px; }
+
+@media (max-width: 768px) {
+    .route-hero { padding: 4px 0 22px; margin-bottom: 26px; }
+    html { scroll-padding-top: 190px; }
+    main > section[id] { scroll-margin-top: 190px; }
+
+    /* The collapsed mobile menu is a full-width row of its own: keep the
+       theme switcher and the hamburger on the first line, in that order,
+       and drop the menu underneath them when it opens. */
+    .navbar-bottom-row > .navbar-tools { order: 1; }
+    .navbar-bottom-row > .hamburger { order: 2; }
+    .navbar-bottom-row > .nav-links { order: 3; }
+}

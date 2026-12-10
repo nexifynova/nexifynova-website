@@ -1,0 +1,11 @@
+# robots.txt — Nexify Nova
+# The public site is a single document served on several clean URLs.
+
+User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /reset-password
+
+# Nothing private is crawled; the admin panel is behind authentication
+# and lives on the same origin as the public site.
+Sitemap: https://www.nexifynova.co.uk/sitemap.xml

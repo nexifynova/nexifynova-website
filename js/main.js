@@ -69,7 +69,19 @@ let animationId;
 
 if (canvas) {
     const ctx = canvas.getContext('2d');
-    
+
+    // Particle colour follows the active theme: css/themes.css exposes
+    // `--particle-color` as an "r, g, b" triple, and js/theme.js fires
+    // `nexify:themechange` whenever the visitor switches skins.
+    const particleColor = { rgb: '37, 99, 235' };
+    function readParticleColor() {
+        const value = getComputedStyle(document.documentElement)
+            .getPropertyValue('--particle-color').trim();
+        particleColor.rgb = value || '37, 99, 235';
+    }
+    readParticleColor();
+    document.addEventListener('nexify:themechange', readParticleColor);
+
     function resizeCanvas() {
         const hero = canvas.parentElement;
         if(!hero) return;
@@ -95,9 +107,9 @@ if (canvas) {
         draw() {
             ctx.beginPath();
             ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
-            // Brand blue (37, 99, 235) instead of the old gold: on the light
-            // hero the dots read as a faint tech grid, not glitter.
-            ctx.fillStyle = 'rgba(37, 99, 235, ' + this.opacity + ')';
+            // Theme accent (see --particle-color): on the light hero the
+            // dots read as a faint tech grid, on classic they are gold.
+            ctx.fillStyle = 'rgba(' + particleColor.rgb + ', ' + this.opacity + ')';
             ctx.fill();
             for (let i = 0; i < particles.length; i++) {
                 const dx = this.x - particles[i].x;
@@ -107,7 +119,7 @@ if (canvas) {
                     ctx.beginPath();
                     ctx.moveTo(this.x, this.y);
                     ctx.lineTo(particles[i].x, particles[i].y);
-                    ctx.strokeStyle = 'rgba(37, 99, 235, ' + (0.1 * (1 - distance / 120)) + ')';
+                    ctx.strokeStyle = 'rgba(' + particleColor.rgb + ', ' + (0.1 * (1 - distance / 120)) + ')';
                     ctx.lineWidth = 0.5;
                     ctx.stroke();
                 }
@@ -1764,13 +1776,20 @@ window.addEventListener('load', function() { setTimeout(animateCounters, 500); }
     setTimeout(typeNext, 800);
 })();
 
-/* Single light theme: the old dark/light toggle no longer exists. Any
-   'nexify_theme' value saved by the previous build is purged so returning
-   visitors can never land on a half-themed page. */
+/* Theme migration: the old dark/light toggle no longer exists. A value
+   saved by that build ('light' / 'dark' …) is discarded so a returning
+   visitor can never land on a half-themed page — but the three skins
+   owned by js/theme.js (modern / classic / vibrant) are preserved,
+   because that module is now the only writer of this key. */
 document.body.classList.remove('light-mode');
-if (localStorage.getItem('nexify_theme') !== null) {
-    localStorage.removeItem('nexify_theme');
-}
+(function () {
+    var NEXIFY_THEMES = ['modern', 'classic', 'vibrant'];
+    var saved = null;
+    try { saved = localStorage.getItem('nexify_theme'); } catch (e) { return; }
+    if (saved !== null && NEXIFY_THEMES.indexOf(saved) === -1) {
+        try { localStorage.removeItem('nexify_theme'); } catch (e) { /* ignore */ }
+    }
+})();
 
 const filterButtons = document.querySelectorAll('.btn-filter');
 filterButtons.forEach(button => {
