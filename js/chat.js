@@ -55,7 +55,12 @@
         adminMessages: [],
         adminChannel: null,
         adminSending: false,
-        adminProfiles: {}
+        adminProfiles: {},
+
+        // Client detail page (Clients → name → Chat & Finalize Deal): the same
+        // admin pane, scoped to the one client whose record is open.
+        detailClientId: null,
+        detailListId: null
     };
 
     function byId(id) { return document.getElementById(id); }
@@ -636,12 +641,18 @@
         return name;
     }
 
-    function renderAdminChatList() {
-        var list = byId('liveChatsList');
+    // One renderer, two places: the Live Chats tab (#liveChatsList) and the
+    // Chat tab of the client detail page (#clientDetailChatList). `opener` is
+    // 'admin' for the global list and 'detail' for the scoped one, because the
+    // detail list always opens the client it was rendered for.
+    function renderAdminChatListDom(targetId, opener) {
+        var list = byId(targetId);
         if (!list) return;
 
         if (!state.adminClients.length) {
-            list.innerHTML = '<p class="admin-table-empty">No conversations yet. A client message shows up here the moment it is sent.</p>';
+            list.innerHTML = opener === 'detail'
+                ? '<p class="admin-table-empty">This client has not started a conversation yet.</p>'
+                : '<p class="admin-table-empty">No conversations yet. A client message shows up here the moment it is sent.</p>';
             return;
         }
 
@@ -653,8 +664,11 @@
             var isOpen = state.adminActiveId === thread.id
                 && String(state.adminActiveServiceId || '') === String(thread.serviceId || '');
             var active = isOpen ? ' active' : '';
+            var click = opener === 'detail'
+                ? 'openClientDetailChat(\'' + idAttr(thread.serviceId) + '\')'
+                : 'openAdminLiveChat(\'' + idAttr(thread.id) + '\', \'' + idAttr(thread.serviceId) + '\')';
             return '<button type="button" class="nx-livechat-item' + active
-                + '" onclick="openAdminLiveChat(\'' + idAttr(thread.id) + '\', \'' + idAttr(thread.serviceId) + '\')">'
+                + '" onclick="' + click + '">'
                 + '<span class="nx-livechat-avatar">' + esc(initials(name)) + '</span>'
                 + '<span class="nx-livechat-item-text">'
                 + '<span class="nx-livechat-name">'
@@ -670,6 +684,23 @@
                 + '<span class="nx-livechat-time">' + esc(relativeTime(last.created_at)) + '</span>'
                 + '</button>';
         }).join('');
+    }
+
+    function renderAdminChatList() {
+        renderAdminChatListDom('liveChatsList', 'admin');
+        if (state.detailListId) renderAdminChatListDom(state.detailListId, 'detail');
+    }
+
+    // Keeps whichever list is on screen in sync: the scoped one while the client
+    // detail page is open, the global Live Chats one otherwise. Without this a
+    // realtime INSERT would repopulate the global list with every client while
+    // the detail page is showing a single client.
+    function refreshActiveChatList() {
+        if (state.detailClientId) {
+            window.loadClientDetailChats(state.detailClientId, state.detailListId || 'clientDetailChatList');
+            return;
+        }
+        window.loadAdminLiveChats();
     }
 
     window.loadAdminLiveChats = async function () {
@@ -863,7 +894,7 @@
 
             if (input) input.value = '';
             await loadAdminThread();
-            window.loadAdminLiveChats();
+            refreshActiveChatList();
         } catch (err) {
             console.error('admin chat send failed:', err);
             toast('Reply not sent: ' + (err.message || err), 'error');
@@ -917,7 +948,7 @@
 
             if (note) note.value = '';
             await loadAdminThread();
-            window.loadAdminLiveChats();
+            refreshActiveChatList();
             toast('"' + uploaded.name + '" sent.', 'success');
         } catch (err) {
             console.error('admin chat upload failed:', err);
@@ -964,7 +995,7 @@
                         && String(state.adminActiveServiceId || '') === wantedService) {
                         loadAdminThread();
                     }
-                    window.loadAdminLiveChats();
+                    refreshActiveChatList();
                 })
                 .subscribe(function (status) {
                     if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
@@ -1012,13 +1043,87 @@
             return false;
         }
         await loadAdminThread();
-        window.loadAdminLiveChats();
+        refreshActiveChatList();
         return true;
     };
 
     // Called by switchTab('livechats') in js/admin.js.
     window.initAdminLiveChatsTab = function () {
         window.loadAdminLiveChats();
+    };
+
+    // ------------------------------------------------------------
+    // Client detail page — Clients → name → "Chat & Finalize Deal"
+    // ------------------------------------------------------------
+    // The chat box itself is NOT duplicated here: js/admin.js moves the single
+    // #liveChatThread element into the detail tab while the record is open, so
+    // the composer, the file uploader and the Finalize Deal button are exactly
+    // the same code path as Live Chats.
+    window.loadClientDetailChats = async function (clientId, listId) {
+        var supabase = client();
+        if (!supabase || !clientId) return;
+
+        var targetId = listId || 'clientDetailChatList';
+        state.detailClientId = clientId;
+        state.detailListId = targetId;
+
+        var list = byId(targetId);
+        if (!list) return;
+        list.innerHTML = '<p class="admin-table-empty">Loading conversations…</p>';
+
+        var res = await supabase.from('chat_messages')
+            .select('id, client_id, is_admin, message, file_name, created_at, read_by_admin, service_id, service_name')
+            .eq('client_id', clientId)
+            .order('created_at', { ascending: false })
+            .limit(400);
+
+        if (res.error) {
+            list.innerHTML = isMissingSchema(res.error)
+                ? schemaNoticeHtml()
+                : '<p class="admin-table-empty">Could not load this client&rsquo;s conversations. '
+                    + esc(res.error.message || '') + '</p>';
+            return;
+        }
+
+        var order = [];
+        var threads = {};
+        (res.data || []).forEach(function (row) {
+            if (!row.client_id) return;
+            var key = threadKey(row.client_id, row.service_id);
+            if (!threads[key]) {
+                threads[key] = {
+                    key: key,
+                    id: row.client_id,
+                    serviceId: row.service_id || '',
+                    serviceName: row.service_name || '',
+                    unread: 0,
+                    last: row
+                };
+                order.push(key);
+            }
+            if (!threads[key].serviceName && row.service_name) threads[key].serviceName = row.service_name;
+            if (row.is_admin !== true && row.read_by_admin !== true) {
+                threads[key].unread += 1;
+            }
+        });
+
+        state.adminClients = order.map(function (key) { return threads[key]; });
+        await loadAdminProfiles([clientId]);
+        renderAdminChatList();
+    };
+
+    // The thread buttons rendered by renderAdminChatListDom('…', 'detail').
+    window.openClientDetailChat = async function (serviceId) {
+        if (!state.detailClientId) return;
+        await window.openAdminLiveChat(state.detailClientId, serviceId);
+        renderAdminChatList();
+    };
+
+    // Called when the client detail page closes: the next realtime tick or
+    // reply must refresh the global list again, not this client's list.
+    window.resetClientDetailChats = function () {
+        state.detailClientId = null;
+        state.detailListId = null;
     };
 })();
 

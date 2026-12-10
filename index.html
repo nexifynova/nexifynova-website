@@ -921,7 +921,7 @@
             <img src="https://images.pexels.com/photos/3182816/pexels-photo-3182816.jpeg?auto=compress&cs=tinysrgb&w=1260&h=750&dpr=2" alt="Client profile" loading="lazy" decoding="async" />
             <div class="page-title-overlay"><h1>Client <span>Profile</span></h1><p id="clientDetailHeroName">Client</p></div>
         </div>
-        <div class="modal-page-content" style="max-width: 900px;">
+        <div class="modal-page-content" style="max-width: 1180px;">
             <!-- Profile header -->
             <div class="client-detail-header">
                 <div class="client-detail-avatar" id="clientDetailAvatar" aria-hidden="true">NN</div>
@@ -940,8 +940,19 @@
                 </div>
             </div>
 
-            <!-- Complete form data the client submitted -->
-            <h3 class="client-dash-section-title"><i class="fas fa-clipboard-list"></i> Profile details submitted by the client</h3>
+            <!-- Sub-navigation: the three things an admin does with one client -->
+            <div class="client-subnav" role="tablist" aria-label="Client record sections">
+                <button type="button" role="tab" id="clientTabBtnProfile" class="active" aria-selected="true" aria-controls="clientTabProfile" onclick="switchClientDetailTab('profile')"><i class="fas fa-id-card"></i> Profile</button>
+                <button type="button" role="tab" id="clientTabBtnChat" aria-selected="false" aria-controls="clientTabChat" onclick="switchClientDetailTab('chat')"><i class="fas fa-comments"></i> Chat &amp; Finalize Deal</button>
+                <button type="button" role="tab" id="clientTabBtnDeals" aria-selected="false" aria-controls="clientTabDeals" onclick="switchClientDetailTab('deals')"><i class="fas fa-hand-holding-dollar"></i> Deals &amp; Payments</button>
+            </div>
+
+            <!-- ==================== TAB 1: PROFILE ==================== -->
+            <section class="client-tab-panel" id="clientTabProfile" role="tabpanel" aria-labelledby="clientTabBtnProfile">
+            <div class="client-panel-head">
+                <h3 class="client-dash-section-title" style="margin:0;"><i class="fas fa-clipboard-list"></i> Profile details submitted by the client</h3>
+                <button type="button" class="btn btn-outline btn-sm" id="clientProfileEditBtn" onclick="openClientProfileEdit()"><i class="fas fa-pen"></i> Edit profile</button>
+            </div>
             <div class="admin-table-wrap">
                 <table class="admin-table client-detail-table">
                     <thead>
@@ -954,11 +965,111 @@
             </div>
             <div class="client-detail-sync" id="clientDetailSyncNote"><i class="fas fa-arrows-rotate"></i> <span>Synced with the client dashboard — any edit the client saves appears here.</span></div>
 
+            <!-- Editable copy of the same record. Revealed by "Edit profile". -->
+            <form id="clientProfileForm" class="admin-project-form client-profile-form" style="display:none;" autocomplete="off">
+                <h3><i class="fas fa-user-pen"></i> Edit client record</h3>
+                <p class="client-form-hint">Saved straight to the client's profile — the client sees the new values on their next dashboard load.</p>
+                <div class="admin-form-grid">
+                    <div class="form-group"><label for="clientProfileName">Full name</label><input type="text" id="clientProfileName" maxlength="120" required /></div>
+                    <div class="form-group"><label for="clientProfileEmail">Email address</label><input type="email" id="clientProfileEmail" class="inquiry-readonly" readonly /><small class="client-form-hint">The sign-in address cannot be changed here.</small></div>
+                </div>
+                <div class="admin-form-grid">
+                    <div class="form-group"><label for="clientProfilePhone">Phone number</label><input type="tel" id="clientProfilePhone" maxlength="40" /></div>
+                    <div class="form-group"><label for="clientProfileCity">City</label><input type="text" id="clientProfileCity" maxlength="80" /></div>
+                </div>
+                <div class="admin-form-grid">
+                    <div class="form-group"><label for="clientProfileBusiness">Business name</label><input type="text" id="clientProfileBusiness" maxlength="120" /></div>
+                    <div class="form-group"><label for="clientProfileBizType">Business type</label><input type="text" id="clientProfileBizType" maxlength="80" /></div>
+                </div>
+                <div class="admin-form-grid">
+                    <div class="form-group">
+                        <label for="clientProfileStatus">Account status</label>
+                        <select id="clientProfileStatus">
+                            <option value="approved">Approved</option>
+                            <option value="deactivated">Deactivated</option>
+                            <option value="blocked">Blocked</option>
+                        </select>
+                    </div>
+                    <div class="form-group"><label for="clientProfileRole">Account role</label><input type="text" id="clientProfileRole" class="inquiry-readonly" readonly /></div>
+                </div>
+                <div class="client-form-actions">
+                    <button type="submit" id="clientProfileSaveBtn" class="btn btn-primary"><i class="fas fa-save"></i> Save changes</button>
+                    <button type="button" class="btn btn-outline" onclick="cancelClientProfileEdit()"><i class="fas fa-times"></i> Cancel</button>
+                </div>
+                <div class="auth-status" id="clientProfileStatusMsg" role="status" aria-live="polite"></div>
+            </form>
+
             <!-- Deals / inquiries raised by this client -->
-            <h3 class="client-dash-section-title"><i class="fas fa-handshake"></i> Inquiries &amp; deals</h3>
+            <h3 class="client-dash-section-title"><i class="fas fa-handshake"></i> Inquiries raised by this client</h3>
             <div class="client-order-list" id="clientDetailDeals">
                 <p class="admin-table-empty">Loading inquiries&hellip;</p>
             </div>
+            </section>
+
+            <!-- ============ TAB 2: CHAT & FINALIZE DEAL ============ -->
+            <section class="client-tab-panel" id="clientTabChat" role="tabpanel" aria-labelledby="clientTabBtnChat" style="display:none;">
+                <div class="client-chat-split">
+                    <aside class="client-chat-threads">
+                        <div class="client-panel-head">
+                            <h4><i class="fas fa-comments"></i> Conversations</h4>
+                            <button type="button" class="btn btn-outline btn-sm" onclick="refreshClientDetailChats(true)" title="Re-read this client's conversations"><i class="fas fa-rotate"></i></button>
+                        </div>
+                        <p class="client-form-hint">Every service this client chatted about is its own thread. Open one, then press <strong>Finalize Deal</strong> in its header.</p>
+                        <div class="nx-livechat-list" id="clientDetailChatList">
+                            <p class="admin-table-empty">Loading conversations&hellip;</p>
+                        </div>
+                    </aside>
+                    <div class="client-chat-pane">
+                        <div class="client-chat-mount" id="clientChatMount">
+                            <div class="nx-livechat-placeholder" id="clientChatMountHint"><i class="fas fa-comments"></i>Pick a conversation on the left to read the history and reply.</div>
+                        </div>
+
+                        <!-- Finalize Deal opens in place, inside this tab -->
+                        <div class="client-finalize-panel" id="clientFinalizePanel" style="display:none;">
+                            <div class="client-panel-head">
+                                <h4><i class="fas fa-file-signature"></i> Finalize deal for this client</h4>
+                                <button type="button" class="btn btn-outline btn-sm" onclick="closeClientFinalizeInline()"><i class="fas fa-times"></i> Close</button>
+                            </div>
+                            <form id="clientFinalizeForm" autocomplete="off">
+                                <div class="admin-form-grid">
+                                    <div class="form-group"><label for="clientFinalizeService">Service</label><select id="clientFinalizeService" onchange="syncClientFinalizeService()"><option value="">— General / other —</option></select></div>
+                                    <div class="form-group"><label for="clientFinalizeTotal">Total amount (PKR) *</label><input type="number" id="clientFinalizeTotal" min="0" step="0.01" required placeholder="0.00" oninput="updateClientFinalizePreview()" /></div>
+                                </div>
+                                <div class="form-group" id="clientFinalizeCustomWrap" style="display:none;">
+                                    <label for="clientFinalizeCustomName">Service name *</label>
+                                    <input type="text" id="clientFinalizeCustomName" maxlength="120" placeholder="e.g. Custom ERP build" />
+                                </div>
+                                <div class="admin-form-grid">
+                                    <div class="form-group"><label for="clientFinalizeAdvance">Advance receivable (PKR)</label><input type="number" id="clientFinalizeAdvance" min="0" step="0.01" value="0" oninput="updateClientFinalizePreview()" /></div>
+                                    <div class="form-group"><label for="clientFinalizeInstallments">Installments for the rest</label><input type="number" id="clientFinalizeInstallments" min="1" max="120" step="1" value="1" oninput="updateClientFinalizePreview()" /></div>
+                                </div>
+                                <div class="admin-form-grid">
+                                    <div class="form-group"><label for="clientFinalizeStatus">Deal status</label><select id="clientFinalizeStatus"><option value="pending">Pending (waiting for the advance)</option><option value="agreed">Agreed</option><option value="active">Active (work started)</option></select></div>
+                                    <div class="form-group"><label for="clientFinalizeNotes">Terms / scope</label><textarea id="clientFinalizeNotes" rows="2" placeholder="What is delivered and by when."></textarea></div>
+                                </div>
+                                <p class="finalize-deal-preview" id="clientFinalizePreview"></p>
+                                <div class="client-form-actions">
+                                    <button type="submit" id="clientFinalizeSubmitBtn" class="btn btn-primary"><i class="fas fa-circle-check"></i> Finalize deal</button>
+                                    <button type="button" class="btn btn-outline" onclick="closeClientFinalizeInline()"><i class="fas fa-times"></i> Cancel</button>
+                                </div>
+                                <div class="auth-status" id="clientFinalizeStatusMsg" role="status" aria-live="polite"></div>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ============ TAB 3: DEALS & PAYMENTS ============ -->
+            <section class="client-tab-panel" id="clientTabDeals" role="tabpanel" aria-labelledby="clientTabBtnDeals" style="display:none;">
+                <div class="client-panel-head">
+                    <h3 class="client-dash-section-title" style="margin:0;"><i class="fas fa-hand-holding-dollar"></i> Deals &amp; payment proofs</h3>
+                    <button type="button" class="btn btn-outline btn-sm" onclick="refreshClientDetailDealsTab()"><i class="fas fa-rotate"></i> Refresh</button>
+                </div>
+                <div class="client-deal-summary" id="clientDealSummary"></div>
+                <div class="client-deal-admin-list" id="clientDealPayList">
+                    <p class="admin-table-empty">Loading deals&hellip;</p>
+                </div>
+            </section>
         </div>
     </div>
 
@@ -1403,8 +1514,14 @@
                     <div class="nx-livechat-list" id="liveChatsList">
                         <p class="admin-table-empty">Loading conversations…</p>
                     </div>
-                    <div class="nx-livechat-thread" id="liveChatThread">
-                        <div class="nx-livechat-placeholder"><i class="fas fa-comments"></i>Select a client on the left to read the history and reply.</div>
+                    <!-- The chat box below lives here by default. The client detail
+                         page (Clients → name → Chat) moves this element into its own
+                         tab while it is open, then puts it back on close, so exactly
+                         one copy of the composer exists in the document. -->
+                    <div class="nx-livechat-thread-slot" id="liveChatThreadHome">
+                        <div class="nx-livechat-thread" id="liveChatThread">
+                            <div class="nx-livechat-placeholder"><i class="fas fa-comments"></i>Select a client on the left to read the history and reply.</div>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -2068,6 +2185,36 @@
                     <button type="submit" id="dealSubmitBtn" class="btn btn-primary" style="width:100%;justify-content:center;"><i class="fas fa-circle-check"></i> Create Order &amp; Mark Deal Done</button>
                     <button type="button" class="btn btn-outline" onclick="closePageModal('dealDoneModal')" style="width:100%; justify-content:center; margin-top:10px;"><i class="fas fa-times"></i> Cancel</button>
                     <div class="auth-status" id="dealDoneStatus" role="status" aria-live="polite"></div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- GUEST INQUIRY — read one guest inquiry and answer it by e-mail -->
+    <div id="guestInquiryModal" class="page-modal" style="z-index: 3000;">
+        <button class="modal-close-btn" onclick="closeGuestInquiry()">&times;</button>
+        <div class="modal-page-content" style="max-width: 760px; padding-top: 90px;">
+            <div class="admin-project-form" style="background: var(--bg-card);">
+                <div class="inquiry-detail-head">
+                    <div>
+                        <h3 style="margin:0;"><i class="fas fa-envelope-open-text" style="color:var(--accent);"></i> <span id="guestInquiryName">Guest</span></h3>
+                        <p class="client-form-hint" id="guestInquiryEmail">&mdash;</p>
+                    </div>
+                    <span id="guestInquiryBadge"></span>
+                </div>
+                <div class="inquiry-detail-facts" id="guestInquiryFacts"></div>
+                <div class="inquiry-detail-message" id="guestInquiryMessage">&mdash;</div>
+                <form id="guestReplyForm" autocomplete="off">
+                    <h4 class="client-dash-section-title" style="margin-top:22px;"><i class="fas fa-reply"></i> Reply by e-mail</h4>
+                    <p class="client-form-hint">The reply opens in your own mail app, already addressed to the guest. The moment it opens, this inquiry is marked <strong>Replied</strong> in the register.</p>
+                    <div class="form-group"><label for="guestReplySubject">Subject</label><input type="text" id="guestReplySubject" maxlength="160" /></div>
+                    <div class="form-group"><label for="guestReplyBody">Message</label><textarea id="guestReplyBody" rows="6"></textarea></div>
+                    <div class="client-form-actions">
+                        <button type="submit" id="guestReplySendBtn" class="btn btn-primary"><i class="fas fa-paper-plane"></i> Open mail app &amp; mark replied</button>
+                        <button type="button" class="btn btn-outline" onclick="markGuestInquiryNew()"><i class="fas fa-rotate-left"></i> Mark as New</button>
+                        <button type="button" class="btn btn-outline" onclick="closeGuestInquiry()"><i class="fas fa-times"></i> Close</button>
+                    </div>
+                    <div class="auth-status" id="guestReplyStatusMsg" role="status" aria-live="polite"></div>
                 </form>
             </div>
         </div>

@@ -1304,18 +1304,41 @@ function clientRegIdMap(rows) {
 // Both are normalised to one shape so the register renders a single table.
 function normalizeGuestInquiry(row, source) {
     const isMessage = source === 'message';
+    const repliedAt = row.replied_at || '';
     return {
         key: (isMessage ? 'message:' : 'inquiry:') + String(row.id),
+        // The two sources live in different tables, so the row keeps its origin
+        // and primary key: the reply flow has to write back to the right one.
+        source: isMessage ? 'message' : 'inquiry',
+        rowId: row.id,
         name: row.name || '',
         email: row.email || '',
         phone: row.phone || '',
         interest: isMessage ? 'Contact form' : (row.service || row.service_name || ''),
         message: row.message || '',
-        // Contact-form rows have no workflow status yet: pending is what the
-        // admin CRM calls an inquiry nobody has picked up.
-        status: isMessage ? 'pending' : (row.status || 'pending'),
+        // Contact-form rows have no CRM workflow, so they carry their own
+        // new/replied flag (see 20261220_guest_inquiry_replies.sql). A legacy
+        // inquiry without replied_at is simply answered-or-not, too.
+        status: isMessage ? (row.status || 'new') : (row.status || 'pending'),
+        replied_at: repliedAt,
         created_at: row.created_at || row.date || ''
     };
+}
+
+// One badge for both sources: the CRM workflow labels ("Pending", "In
+// Discussion") are internal, while a guest only ever needs to know whether an
+// answer went out. Anything already answered in the CRM counts as replied.
+function guestIsReplied(row) {
+    if (!row) return false;
+    if (row.replied_at) return true;
+    const status = String(row.status || '').toLowerCase();
+    return status === 'replied' || status === 'in_discussion' || status === 'deal_done';
+}
+
+function guestStatusPill(row) {
+    return guestIsReplied(row)
+        ? '<span class="admin-status-pill replied"><i class="fas fa-reply"></i> Replied</span>'
+        : '<span class="admin-status-pill new"><i class="fas fa-circle"></i> New</span>';
 }
 
 function guestInquiryTime(row) {
@@ -1503,8 +1526,13 @@ function renderGuestInquiries() {
                     const registeredNote = knownId
                         ? `<span class="client-table-note">Already registered as ${escapeAdminHtml(knownId)}</span>`
                         : '';
+                    // The whole row opens the detail + reply dialog, so the row
+                    // itself has to behave like a button for mouse and keyboard.
                     return `
-                    <tr>
+                    <tr class="crm-click-row" data-guest-key="${escapeAdminHtml(row.key)}" role="button" tabindex="0"
+                        aria-label="Open the inquiry from ${escapeAdminHtml(row.name || 'a guest')}"
+                        onclick="openGuestInquiry(this.dataset.guestKey)"
+                        onkeydown="handleGuestRowKey(event, this)">
                         <td>
                             <span class="cell-title">${escapeAdminHtml(row.name || 'Guest visitor')}</span>
                             ${registeredNote}
@@ -1514,7 +1542,12 @@ function renderGuestInquiries() {
                         <td class="cell-muted">${escapeAdminHtml(row.phone || 'Not provided')}</td>
                         <td class="cell-muted">${escapeAdminHtml(row.interest || 'General enquiry')}</td>
                         <td class="cell-muted">${crmDate(row.created_at)}</td>
-                        <td>${crmInquiryStatusPill(String(row.status || 'pending').toLowerCase())}</td>
+                        <td>
+                            <span class="crm-row-end">
+                                ${guestStatusPill(row)}
+                                <i class="fas fa-chevron-right crm-row-chevron" aria-hidden="true"></i>
+                            </span>
+                        </td>
                     </tr>`;
                 }).join('')}
             </tbody>
@@ -1532,6 +1565,230 @@ window.filterGuestInquiries = function () {
     guestSearchTerm = (input ? input.value : '').trim().toLowerCase();
     renderGuestInquiries();
 };
+
+/* ---------- Guest inquiry detail + reply ---------- */
+
+// Key of the inquiry currently shown in the dialog. Kept as a key (not the row
+// itself) so a background refresh of the register cannot leave the dialog
+// pointing at a detached object.
+let guestInquiryOpenKey = '';
+
+function guestInquiryByKey(key) {
+    const wanted = String(key || '');
+    if (!wanted) return null;
+    for (let i = 0; i < adminGuestInquiryCache.length; i += 1) {
+        if (adminGuestInquiryCache[i].key === wanted) return adminGuestInquiryCache[i];
+    }
+    return null;
+}
+
+// Enter and Space open the row, exactly like the click. Called from the inline
+// onkeydown of the row in renderGuestInquiries().
+window.handleGuestRowKey = function (event, row) {
+    if (!event || !row) return;
+    if (event.key !== 'Enter' && event.key !== ' ' && event.key !== 'Spacebar') return;
+    event.preventDefault();
+    window.openGuestInquiry(row.dataset ? row.dataset.guestKey : '');
+};
+
+function guestInquiryFact(icon, label, value) {
+    return '<span><i class="fas ' + icon + '"></i> <strong>' + escapeAdminHtml(label) + '</strong> '
+        + escapeAdminHtml(value || '—') + '</span>';
+}
+
+window.openGuestInquiry = function (key) {
+    const row = guestInquiryByKey(key);
+    if (!row) {
+        if (typeof nxToast === 'function') nxToast('That inquiry is no longer in the list. Press Refresh.', 'error');
+        return;
+    }
+
+    guestInquiryOpenKey = row.key;
+    const modal = document.getElementById('guestInquiryModal');
+    if (!modal) return;
+
+    const nameEl = document.getElementById('guestInquiryName');
+    if (nameEl) nameEl.textContent = row.name || 'Guest visitor';
+
+    const emailEl = document.getElementById('guestInquiryEmail');
+    if (emailEl) emailEl.textContent = row.email || 'No e-mail address was given';
+
+    const badge = document.getElementById('guestInquiryBadge');
+    if (badge) badge.innerHTML = guestStatusPill(row);
+
+    const facts = document.getElementById('guestInquiryFacts');
+    if (facts) {
+        const knownId = adminClientEmailMap[String(row.email || '').trim().toLowerCase()];
+        facts.innerHTML = [
+            guestInquiryFact('fa-at', 'Email:', row.email || 'not provided'),
+            guestInquiryFact('fa-phone', 'Phone:', row.phone || 'not provided'),
+            guestInquiryFact('fa-tag', 'Interest:', row.interest || 'General enquiry'),
+            guestInquiryFact('fa-calendar-day', 'Received:', crmDate(row.created_at) || 'unknown'),
+            guestInquiryFact('fa-database', 'Source:', row.source === 'message' ? 'Contact form' : 'Client inquiry'),
+            knownId ? guestInquiryFact('fa-id-badge', 'Account:', 'already registered as ' + knownId) : ''
+        ].join('');
+    }
+
+    const messageEl = document.getElementById('guestInquiryMessage');
+    if (messageEl) {
+        messageEl.textContent = row.message || 'This visitor did not write a message, only the contact details.';
+    }
+
+    fillGuestReplyDraft(row);
+    setAuthStatus('guestReplyStatusMsg', 'info',
+        guestIsReplied(row)
+            ? 'This inquiry is already marked as replied. Writing again keeps the badge on <strong>Replied</strong>.'
+            : 'Write the answer below, then open it in your mail app. The badge switches to <strong>Replied</strong> as soon as you do.');
+
+    if (typeof openPageModal === 'function') openPageModal('guestInquiryModal');
+    else modal.style.display = 'block';
+};
+
+window.closeGuestInquiry = function () {
+    guestInquiryOpenKey = '';
+    const modal = document.getElementById('guestInquiryModal');
+    if (typeof closePageModal === 'function') closePageModal('guestInquiryModal');
+    else if (modal) modal.style.display = 'none';
+};
+
+// Pre-fills the reply form from the inquiry itself, so the admin only has to
+// add the actual answer.
+function fillGuestReplyDraft(row) {
+    const firstName = String(row.name || 'there').trim().split(/\s+/)[0] || 'there';
+    const service = row.interest || 'your inquiry';
+
+    const subject = document.getElementById('guestReplySubject');
+    if (subject) subject.value = 'Re: ' + service + ' — Nexify Nova';
+
+    const body = document.getElementById('guestReplyBody');
+    if (body) {
+        const quoted = String(row.message || '').trim();
+        body.value = 'Hi ' + firstName + ',\n\n'
+            + 'Thank you for contacting Nexify Nova about ' + service + '.\n\n'
+            + (quoted
+                ? 'You wrote:\n> ' + quoted.split('\n').join('\n> ') + '\n\n'
+                : '')
+            + 'Here is the answer to your question:\n\n'
+            + '\n\nBest regards,\nNexify Nova Team\n';
+    }
+}
+
+
+// mailto: link builder. Only the subject and the body are encoded; the address
+// itself is stripped of every character that could inject a second recipient or
+// a header into the link.
+function guestReplyMailto(email, subject, body) {
+    const address = String(email || '').trim().replace(/[\s,;<>"'()]/g, '');
+    if (!address) return '';
+    return 'mailto:' + address
+        + '?subject=' + encodeURIComponent(subject || '')
+        + '&body=' + encodeURIComponent(body || '');
+}
+
+// Writes the answered flag back to the table the row came from. PostgREST
+// answers "200 OK" with zero rows when RLS filters a write, so an empty result
+// is reported as a failure instead of pretending the badge changed.
+async function writeGuestInquiryStatus(row, replied) {
+    const stamp = replied ? new Date().toISOString() : null;
+
+    if (row.source === 'message') {
+        const res = await window.supabaseClient
+            .from('messages')
+            .update({ status: replied ? 'replied' : 'new', replied_at: stamp })
+            .eq('id', row.rowId)
+            .select('id, status, replied_at');
+        if (res.error) return res.error;
+        if (!res.data || !res.data.length) {
+            return new Error('The contact message was not updated — only an admin account can mark an inquiry replied.');
+        }
+        row.status = res.data[0].status || (replied ? 'replied' : 'new');
+        row.replied_at = res.data[0].replied_at || '';
+        return null;
+    }
+
+    const res = await window.supabaseClient
+        .from('inquiries')
+        .update({ replied_at: stamp })
+        .eq('id', row.rowId)
+        .select('id, replied_at');
+    if (res.error) return res.error;
+    if (!res.data || !res.data.length) {
+        return new Error('The inquiry was not updated — only an admin account can mark it replied.');
+    }
+    row.replied_at = res.data[0].replied_at || '';
+    return null;
+}
+
+async function setGuestInquiryReplied(replied) {
+    const row = guestInquiryByKey(guestInquiryOpenKey);
+    if (!row) return null;
+
+    const error = await writeGuestInquiryStatus(row, replied);
+    if (error) {
+        setAuthStatus('guestReplyStatusMsg', 'error', escapeAdminHtml(error.message || 'Could not update this inquiry.'));
+        return error;
+    }
+
+    renderGuestInquiries();
+    const badge = document.getElementById('guestInquiryBadge');
+    if (badge) badge.innerHTML = guestStatusPill(row);
+    setAuthStatus('guestReplyStatusMsg', 'success', replied
+        ? 'Marked as replied — the register badge now reads <strong>Replied</strong>.'
+        : 'Marked as new again — this inquiry still needs an answer.');
+    return null;
+}
+
+window.markGuestInquiryNew = function () {
+    setGuestInquiryReplied(false);
+};
+
+const guestReplyForm = document.getElementById('guestReplyForm');
+if (guestReplyForm) {
+    guestReplyForm.addEventListener('submit', async function (event) {
+        event.preventDefault();
+
+        const row = guestInquiryByKey(guestInquiryOpenKey);
+        if (!row) {
+            setAuthStatus('guestReplyStatusMsg', 'error', 'Reopen the inquiry from the register and try again.');
+            return;
+        }
+
+        const email = String(row.email || '').trim();
+        if (!email) {
+            setAuthStatus('guestReplyStatusMsg', 'error', 'This guest left no e-mail address, so there is nothing to address a reply to.');
+            return;
+        }
+
+        const subjectField = document.getElementById('guestReplySubject');
+        const bodyField = document.getElementById('guestReplyBody');
+        const href = guestReplyMailto(email, subjectField ? subjectField.value : '', bodyField ? bodyField.value : '');
+        if (!href) {
+            setAuthStatus('guestReplyStatusMsg', 'error', 'That e-mail address is not usable. Correct it on the client record first.');
+            return;
+        }
+
+        const btn = document.getElementById('guestReplySendBtn');
+        const original = btn ? btn.innerHTML : '';
+        if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-circle-notch fa-spin"></i> Opening…'; }
+
+        try {
+            // A real anchor click keeps the browser's "open the mail app" flow
+            // working where window.open on a mailto: would be blocked as a popup.
+            const link = document.createElement('a');
+            link.href = href;
+            link.rel = 'noopener';
+            link.style.display = 'none';
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+
+            const failure = await setGuestInquiryReplied(true);
+            if (!failure && typeof nxToast === 'function') nxToast('Reply opened in your mail app.', 'success');
+        } finally {
+            if (btn) { btn.disabled = false; btn.innerHTML = original; }
+        }
+    });
+}
 
 window.switchClientAdminView = function (view) {
     clientAdminView = view === 'guests' ? 'guests' : 'registered';
@@ -1567,15 +1824,31 @@ function clientDetailValue(value) {
         : '<span class="cell-muted">Not provided</span>';
 }
 
+// Which of the three client tabs is on screen, and which client's chat list has
+// already been fetched. Kept here so switching tabs never reloads the profile
+// and never re-queries a conversation list the admin is already looking at.
+const CLIENT_DETAIL_TAB_NAMES = ['profile', 'chat', 'deals'];
+let clientDetailTabName = 'profile';
+let clientDetailChatClientId = '';
+// The profile row last read, kept for the edit form (no second round trip).
+let clientDetailRecord = null;
+
 window.openClientDetail = async function (id) {
     if (!id) return;
     currentClientDetailId = id;
+    clientDetailChatClientId = '';
     clientDetailSetText('clientDetailHeroName', 'Loading client...');
     if (typeof openPageModal === 'function') openPageModal('clientDetailPage');
+    window.switchClientDetailTab('profile');
     await loadClientDetail(id);
 };
 
 window.closeClientDetail = function () {
+    // The chat box is ONE element that this page borrows from Live Chats, so it
+    // has to be handed back before the page is hidden.
+    homeClientChatPane();
+    closeClientFinalizeInline();
+    clientDetailChatClientId = '';
     if (typeof closePageModal === 'function') closePageModal('clientDetailPage');
     if (typeof openPageModal === 'function') openPageModal('adminPage');
     if (typeof window.switchTab === 'function') window.switchTab('clients');
@@ -1656,7 +1929,12 @@ async function loadClientDetail(id) {
         return `<tr><td class="client-detail-label">${escapeAdminHtml(row[0])}</td><td>${clientDetailValue(row[1])}</td></tr>`;
     }).join('');
 
+    // The row is cached so the edit form needs no second round trip; the other
+    // two tabs are refreshed now, so switching to them is instant.
+    clientDetailRecord = data;
+    fillClientProfileForm(data);
     loadClientDetailDeals(id);
+    loadClientDealsAndPayments(id);
 }
 
 // The inquiries ("deals") this client raised, newest first.
@@ -1704,22 +1982,195 @@ async function loadClientDetailDeals(id) {
     }).join('');
 }
 
-// "View Chat History": jump to the Live Chats tab with this client selected.
-window.openClientChatFromDetail = async function () {
+/* ---------- client detail: the three tabs ---------- */
+
+// 'clientTab' + 'Profile' → 'clientTabProfile', and the same for the buttons.
+function clientDetailTabId(prefix, name) {
+    return prefix + name.charAt(0).toUpperCase() + name.slice(1);
+}
+
+window.switchClientDetailTab = function (tab) {
+    const name = CLIENT_DETAIL_TAB_NAMES.indexOf(tab) === -1 ? 'profile' : tab;
+    clientDetailTabName = name;
+
+    CLIENT_DETAIL_TAB_NAMES.forEach(function (key) {
+        const panel = document.getElementById(clientDetailTabId('clientTab', key));
+        const btn = document.getElementById(clientDetailTabId('clientTabBtn', key));
+        const active = key === name;
+        if (panel) panel.style.display = active ? 'block' : 'none';
+        if (btn) {
+            btn.classList.toggle('active', active);
+            btn.setAttribute('aria-selected', active ? 'true' : 'false');
+        }
+    });
+
+    if (name === 'chat') {
+        mountClientChatPane();
+        refreshClientDetailChats(false);
+    }
+};
+
+// js/chat.js renders the entire chat box into #liveChatThread. This page borrows
+// that exact element — one composer, one set of ids, no duplicated markup — and
+// hands it back to the Live Chats tab through homeClientChatPane().
+function mountClientChatPane() {
+    const pane = document.getElementById('liveChatThread');
+    const mount = document.getElementById('clientChatMount');
+    if (!pane || !mount) return;
+
+    const hint = document.getElementById('clientChatMountHint');
+    if (hint) hint.style.display = 'none';
+    if (pane.parentNode !== mount) mount.appendChild(pane);
+}
+
+function homeClientChatPane() {
+    const pane = document.getElementById('liveChatThread');
+    const home = document.getElementById('liveChatThreadHome');
+    if (pane && home && pane.parentNode !== home) home.appendChild(pane);
+    // Also forgets the scoped client, so realtime ticks go back to refreshing
+    // the global conversation list.
+    if (typeof window.resetClientDetailChats === 'function') window.resetClientDetailChats();
+}
+
+// The Chat tab lists only this client's threads; the query is skipped when the
+// tab is reopened for the same client unless `force` is set.
+async function refreshClientDetailChats(force) {
+    const id = currentClientDetailId;
+    if (!id) return;
+    if (!force && clientDetailChatClientId === id) return;
+
+    if (typeof window.loadClientDetailChats !== 'function') {
+        const list = document.getElementById('clientDetailChatList');
+        if (list) list.innerHTML = '<p class="admin-table-empty">The chat module did not load on this page. Reload and try again.</p>';
+        return;
+    }
+
+    clientDetailChatClientId = id;
+    await window.loadClientDetailChats(id, 'clientDetailChatList');
+}
+window.refreshClientDetailChats = refreshClientDetailChats;
+
+// "View Chat History" in the header now opens the in-page tab instead of
+// dropping the admin out to the Live Chats tab and losing the client context.
+window.openClientChatFromDetail = function () {
+    if (!currentClientDetailId) return;
+    window.switchClientDetailTab('chat');
+};
+
+
+/* ---------- client detail: profile tab ---------- */
+
+// The edit form is filled from the row already in memory, so opening it costs
+// nothing and can never show a stale label from another client.
+function fillClientProfileForm(row) {
+    const data = row || clientDetailRecord || {};
+    const set = function (id, value) {
+        const el = document.getElementById(id);
+        if (el) el.value = value === null || value === undefined ? '' : String(value);
+    };
+    set('clientProfileName', data.name);
+    set('clientProfileEmail', data.email);
+    set('clientProfilePhone', data.phone);
+    set('clientProfileCity', data.city);
+    set('clientProfileBusiness', data.business);
+    set('clientProfileBizType', data.biz_type);
+    set('clientProfileRole', data.role);
+
+    const status = document.getElementById('clientProfileStatus');
+    if (status) {
+        const wanted = String(data.status || 'approved').toLowerCase();
+        status.value = ['approved', 'deactivated', 'blocked'].indexOf(wanted) !== -1 ? wanted : 'approved';
+    }
+}
+
+window.openClientProfileEdit = function () {
+    fillClientProfileForm();
+    const form = document.getElementById('clientProfileForm');
+    if (form) form.style.display = 'block';
+    const btn = document.getElementById('clientProfileEditBtn');
+    if (btn) btn.style.display = 'none';
+    clearAuthStatus('clientProfileStatusMsg');
+    const nameField = document.getElementById('clientProfileName');
+    if (nameField) nameField.focus();
+};
+
+window.cancelClientProfileEdit = function () {
+    const form = document.getElementById('clientProfileForm');
+    if (form) form.style.display = 'none';
+    const btn = document.getElementById('clientProfileEditBtn');
+    if (btn) btn.style.display = '';
+    clearAuthStatus('clientProfileStatusMsg');
+    fillClientProfileForm();
+};
+
+window.saveClientProfile = async function () {
     const id = currentClientDetailId;
     if (!id) return;
 
-    if (typeof closePageModal === 'function') closePageModal('clientDetailPage');
-    if (typeof openPageModal === 'function') openPageModal('adminPage');
-    if (typeof window.switchTab === 'function') window.switchTab('livechats');
-
-    if (typeof window.loadAdminLiveChats !== 'function' || typeof window.openAdminLiveChat !== 'function') {
-        alert('The live chat module did not load on this page. Reload the page and try again.');
+    const nameField = document.getElementById('clientProfileName');
+    const name = nameField ? nameField.value.trim() : '';
+    if (!name) {
+        setAuthStatus('clientProfileStatusMsg', 'error', 'The client needs a name.');
         return;
     }
-    await window.loadAdminLiveChats();
-    await window.openAdminLiveChat(id);
+
+    const fieldValue = function (fieldId) {
+        const el = document.getElementById(fieldId);
+        return el ? el.value.trim() : '';
+    };
+
+    // Only the columns the client also owns are written. The e-mail and the role
+    // belong to the auth account and are read-only in this form.
+    const patch = {
+        name: name,
+        phone: fieldValue('clientProfilePhone'),
+        city: fieldValue('clientProfileCity'),
+        business: fieldValue('clientProfileBusiness'),
+        biz_type: fieldValue('clientProfileBizType'),
+        status: fieldValue('clientProfileStatus') || 'approved'
+    };
+
+    const btn = document.getElementById('clientProfileSaveBtn');
+    const original = btn ? btn.innerHTML : '';
+    if (btn) { btn.disabled = true; btn.innerHTML = 'Saving...'; }
+    setAuthStatus('clientProfileStatusMsg', 'info', 'Saving the profile...');
+
+    try {
+        const res = await window.supabaseClient
+            .from('profiles')
+            .update(patch)
+            .eq('id', id)
+            .select('id');
+        if (res.error) throw res.error;
+        // PostgREST answers 200 with zero rows when RLS filters the write.
+        if (!res.data || !res.data.length) {
+            throw new Error('The profile was not updated — only an admin account can edit a client record.');
+        }
+
+        const form = document.getElementById('clientProfileForm');
+        if (form) form.style.display = 'none';
+        const editBtn = document.getElementById('clientProfileEditBtn');
+        if (editBtn) editBtn.style.display = '';
+
+        await loadClientDetail(id);
+        if (typeof loadClients === 'function') loadClients();
+        setAuthStatus('clientProfileStatusMsg', 'success', 'Profile saved. The client sees it on their next dashboard load.');
+        if (typeof nxToast === 'function') nxToast('Client profile updated.', 'success');
+    } catch (err) {
+        setAuthStatus('clientProfileStatusMsg', 'error',
+            escapeAdminHtml(err && err.message ? err.message : 'Could not save the profile.'));
+    } finally {
+        if (btn) { btn.disabled = false; btn.innerHTML = original; }
+    }
 };
+
+const clientProfileForm = document.getElementById('clientProfileForm');
+if (clientProfileForm) {
+    clientProfileForm.addEventListener('submit', function (event) {
+        event.preventDefault();
+        window.saveClientProfile();
+    });
+}
 
 /* ---------- live sync with the client dashboard ---------- */
 
@@ -4420,6 +4871,10 @@ window.openFinalizeDeal = async function () {
         return;
     }
 
+    // Inside the client detail page the deal is agreed in place — under the
+    // conversation, inside the same tab — instead of in a separate modal.
+    if (clientFinalizeInlineActive() && await window.openClientFinalizeInline()) return;
+
     form.reset();
     form.dataset.clientId = thread.clientId;
     form.dataset.serviceId = thread.serviceId || '';
@@ -4494,6 +4949,206 @@ window.updateFinalizeDealPreview = function () {
         + ' + ' + count + ' × ' + crmMoney(rest / count) + ' = ' + crmMoney(rest) + ' remaining.';
 };
 
+/* ---------- shared deal creation (modal + in-tab form) ---------- */
+
+// First broken rule, or '' when the input is fine. Both the modal and the
+// in-tab form run this, so the two cannot drift apart.
+function adminDealInputError(spec) {
+    if (!isFinite(spec.total) || spec.total <= 0) return 'Enter the agreed total, greater than zero.';
+    if (!isFinite(spec.advance) || spec.advance < 0) return 'The advance cannot be negative.';
+    if (spec.advance > spec.total) return 'The advance cannot be larger than the total.';
+    if (!spec.serviceId && !spec.customName) return 'Pick a service or type a name for this custom deal.';
+    return '';
+}
+
+function adminDealServiceLabel(spec) {
+    const service = (adminDealServices || []).find(s => s.id === spec.serviceId);
+    return service ? (service.name || 'Service') : (spec.customName || 'General inquiry');
+}
+
+// Creates the deal, writes the admin note into the open conversation and
+// refreshes the approval queue. remaining_amount is NEVER computed here: the
+// triggers on public.deals derive it from total, advance and approved payments.
+async function adminInsertDeal(spec) {
+    let createdBy = null;
+    try {
+        const who = await window.supabaseClient.auth.getUser();
+        if (who && who.data && who.data.user) createdBy = who.data.user.id;
+    } catch (e) { /* the column is nullable, so this is never fatal */ }
+
+    const payload = {
+        client_id: spec.clientId,
+        service_id: spec.serviceId || null,
+        service_name: spec.serviceName,
+        total_amount: spec.total,
+        advance_amount: spec.advance,
+        installments_count: spec.installments,
+        status: spec.status || 'pending',
+        notes: spec.notes || null,
+        created_by: createdBy
+    };
+
+    const res = await window.supabaseClient.from('deals').insert([payload]).select('id');
+    if (res.error) throw res.error;
+    if (!res.data || !res.data.length) {
+        throw new Error('The deal was not created — only an admin account can finalize a deal.');
+    }
+
+    if (typeof window.postAdminChatNotice === 'function') {
+        await window.postAdminChatNotice('Deal finalized — ' + spec.serviceName + ': ' + crmMoney(spec.total)
+            + ' total, ' + crmMoney(spec.advance) + ' advance and ' + spec.installments
+            + ' installment(s) for the balance. Upload the payment proof under My Deals.');
+    }
+
+    if (typeof window.loadAdminDealPayments === 'function') window.loadAdminDealPayments();
+    return res.data[0] ? res.data[0].id : '';
+}
+
+/* ---------- FINALIZE DEAL in place (client detail → Chat tab) ---------- */
+
+// True when the client detail page is the visible surface, i.e. Finalize Deal
+// must open the in-tab panel instead of the standalone modal.
+function clientFinalizeInlineActive() {
+    const page = document.getElementById('clientDetailPage');
+    const panel = document.getElementById('clientFinalizePanel');
+    return !!(page && panel && page.style.display === 'block');
+}
+
+window.openClientFinalizeInline = async function () {
+    const panel = document.getElementById('clientFinalizePanel');
+    const clientId = currentClientDetailId;
+    if (!panel || !clientId) return false;
+
+    const thread = typeof window.getActiveChatThread === 'function' ? window.getActiveChatThread() : null;
+    const serviceTag = thread && thread.clientId === clientId ? (thread.serviceId || '') : '';
+
+    const services = await loadAdminDealServices();
+    const select = document.getElementById('clientFinalizeService');
+    if (select) {
+        select.innerHTML = '<option value="">— General / other —</option>'
+            + services.map(s => '<option value="' + escapeAdminHtml(s.id) + '">'
+                + escapeAdminHtml(s.name || 'Service') + '</option>').join('');
+        // The service this conversation is about is preselected.
+        select.value = (serviceTag && services.some(s => s.id === serviceTag)) ? serviceTag : '';
+    }
+
+    const service = (adminDealServices || []).find(s => s.id === (select ? select.value : ''));
+    const total = document.getElementById('clientFinalizeTotal');
+    if (total) total.value = service && service.base_price ? service.base_price : '';
+    const advance = document.getElementById('clientFinalizeAdvance');
+    if (advance) advance.value = 0;
+    const installments = document.getElementById('clientFinalizeInstallments');
+    if (installments) installments.value = 1;
+    const notes = document.getElementById('clientFinalizeNotes');
+    if (notes) notes.value = '';
+    const custom = document.getElementById('clientFinalizeCustomName');
+    if (custom) custom.value = '';
+    const status = document.getElementById('clientFinalizeStatus');
+    if (status) status.value = 'pending';
+
+    clearAuthStatus('clientFinalizeStatusMsg');
+    panel.style.display = 'block';
+    window.syncClientFinalizeService();
+    if (typeof panel.scrollIntoView === 'function') panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    if (total) total.focus();
+    return true;
+};
+
+window.closeClientFinalizeInline = function () {
+    const panel = document.getElementById('clientFinalizePanel');
+    if (panel) panel.style.display = 'none';
+    clearAuthStatus('clientFinalizeStatusMsg');
+};
+
+window.syncClientFinalizeService = function () {
+    const select = document.getElementById('clientFinalizeService');
+    const wrap = document.getElementById('clientFinalizeCustomWrap');
+    const chosen = select ? select.value : '';
+    if (wrap) wrap.style.display = chosen ? 'none' : 'block';
+
+    // A catalogue service carries its price, so the admin only has to correct
+    // the negotiated figure.
+    const service = (adminDealServices || []).find(s => s.id === chosen);
+    const total = document.getElementById('clientFinalizeTotal');
+    if (service && total && !Number(total.value)) total.value = service.base_price || '';
+    window.updateClientFinalizePreview();
+};
+
+window.updateClientFinalizePreview = function () {
+    const out = document.getElementById('clientFinalizePreview');
+    if (!out) return;
+    const total = slipFieldAmount('clientFinalizeTotal');
+    const advance = slipFieldAmount('clientFinalizeAdvance');
+    const count = Math.max(1, Math.floor(slipFieldAmount('clientFinalizeInstallments') || 1));
+
+    if (!isFinite(total) || total <= 0) {
+        out.innerHTML = '<i class="fas fa-calculator"></i> Enter the agreed total to see the payment plan.';
+        return;
+    }
+    const settled = Math.min(Math.max(advance, 0), total);
+    const rest = Math.max(total - settled, 0);
+    if (rest <= 0) {
+        out.innerHTML = '<i class="fas fa-circle-check"></i> The client pays ' + crmMoney(total)
+            + ' up front, which settles the deal in full.';
+        return;
+    }
+    out.innerHTML = '<i class="fas fa-calculator"></i> Advance ' + crmMoney(settled) + ' + ' + count
+        + ' × ' + crmMoney(rest / count) + ' = ' + crmMoney(rest) + ' remaining.';
+};
+
+const clientFinalizeForm = document.getElementById('clientFinalizeForm');
+if (clientFinalizeForm) {
+    clientFinalizeForm.addEventListener('submit', async function (event) {
+        event.preventDefault();
+
+        const clientId = currentClientDetailId;
+        if (!clientId) {
+            setAuthStatus('clientFinalizeStatusMsg', 'error', 'Reopen the client record and try again.');
+            return;
+        }
+
+        const select = document.getElementById('clientFinalizeService');
+        const spec = {
+            clientId: clientId,
+            serviceId: select ? (select.value || '') : '',
+            customName: slipFieldValue('clientFinalizeCustomName'),
+            total: slipFieldAmount('clientFinalizeTotal'),
+            advance: slipFieldAmount('clientFinalizeAdvance'),
+            installments: Math.max(1, Math.floor(slipFieldAmount('clientFinalizeInstallments') || 1)),
+            status: slipFieldValue('clientFinalizeStatus') || 'pending',
+            notes: slipFieldValue('clientFinalizeNotes')
+        };
+
+        const problem = adminDealInputError(spec);
+        if (problem) {
+            setAuthStatus('clientFinalizeStatusMsg', 'error', problem);
+            return;
+        }
+        spec.serviceName = adminDealServiceLabel(spec);
+
+        const btn = document.getElementById('clientFinalizeSubmitBtn');
+        const original = btn ? btn.innerHTML : '';
+        if (btn) { btn.disabled = true; btn.innerHTML = 'Saving...'; }
+        setAuthStatus('clientFinalizeStatusMsg', 'info', 'Creating the deal...');
+
+        try {
+            await adminInsertDeal(spec);
+            window.closeClientFinalizeInline();
+            if (typeof nxToast === 'function') nxToast('Deal finalized for ' + spec.serviceName + '.', 'success');
+            // The balance columns come back from the database, so the list is
+            // re-read instead of patched by hand.
+            loadClientDealsAndPayments(clientId);
+        } catch (err) {
+            const message = adminDealsSchemaMissing(err)
+                ? 'The deals table is missing. Run <code>' + escapeAdminHtml(ADMIN_DEALS_MIGRATION_FILE) + '</code> first.'
+                : escapeAdminHtml(err && err.message ? err.message : 'Could not create the deal.');
+            setAuthStatus('clientFinalizeStatusMsg', 'error', message);
+        } finally {
+            if (btn) { btn.disabled = false; btn.innerHTML = original; }
+        }
+    });
+}
+
 const finalizeDealForm = document.getElementById('finalizeDealForm');
 if (finalizeDealForm) {
     finalizeDealForm.addEventListener('submit', async function (event) {
@@ -4505,33 +5160,24 @@ if (finalizeDealForm) {
             return;
         }
 
-        const total = slipFieldAmount('finalizeDealTotal');
-        const advance = slipFieldAmount('finalizeDealAdvance');
-        const installments = Math.max(1, Math.floor(slipFieldAmount('finalizeDealInstallments') || 1));
-        const status = slipFieldValue('finalizeDealStatus') || 'pending';
-        const notes = slipFieldValue('finalizeDealNotes');
         const select = document.getElementById('finalizeDealServiceSelect');
-        const serviceId = select ? (select.value || '') : '';
-        const service = (adminDealServices || []).find(s => s.id === serviceId);
-        const customName = slipFieldValue('finalizeDealCustomName');
-        const serviceName = service ? (service.name || 'Service') : (customName || 'General inquiry');
+        const spec = {
+            clientId: clientId,
+            serviceId: select ? (select.value || '') : '',
+            customName: slipFieldValue('finalizeDealCustomName'),
+            total: slipFieldAmount('finalizeDealTotal'),
+            advance: slipFieldAmount('finalizeDealAdvance'),
+            installments: Math.max(1, Math.floor(slipFieldAmount('finalizeDealInstallments') || 1)),
+            status: slipFieldValue('finalizeDealStatus') || 'pending',
+            notes: slipFieldValue('finalizeDealNotes')
+        };
 
-        if (!isFinite(total) || total <= 0) {
-            setAuthStatus('finalizeDealStatusMsg', 'error', 'Enter the agreed total, greater than zero.');
+        const problem = adminDealInputError(spec);
+        if (problem) {
+            setAuthStatus('finalizeDealStatusMsg', 'error', problem);
             return;
         }
-        if (!isFinite(advance) || advance < 0) {
-            setAuthStatus('finalizeDealStatusMsg', 'error', 'The advance cannot be negative.');
-            return;
-        }
-        if (advance > total) {
-            setAuthStatus('finalizeDealStatusMsg', 'error', 'The advance cannot be larger than the total.');
-            return;
-        }
-        if (!serviceId && !customName) {
-            setAuthStatus('finalizeDealStatusMsg', 'error', 'Pick a service or type a name for this custom deal.');
-            return;
-        }
+        spec.serviceName = adminDealServiceLabel(spec);
 
         const btn = document.getElementById('finalizeDealSubmitBtn');
         const original = btn ? btn.innerHTML : '';
@@ -4539,38 +5185,9 @@ if (finalizeDealForm) {
         setAuthStatus('finalizeDealStatusMsg', 'info', 'Creating the deal...');
 
         try {
-            let createdBy = null;
-            try {
-                const who = await window.supabaseClient.auth.getUser();
-                if (who && who.data && who.data.user) createdBy = who.data.user.id;
-            } catch (e) { /* the column is nullable, so this is never fatal */ }
-
-            // The balance trigger is not called here, so creating a deal never
-            // completes it even when the advance already equals the total.
-            const payload = {
-                client_id: clientId,
-                service_id: serviceId || null,
-                service_name: serviceName,
-                total_amount: total,
-                advance_amount: advance,
-                installments_count: installments,
-                status: status,
-                notes: notes || null,
-                created_by: createdBy
-            };
-
-            const res = await window.supabaseClient.from('deals').insert([payload]).select('id');
-            if (res.error) throw res.error;
-
-            if (typeof window.postAdminChatNotice === 'function') {
-                await window.postAdminChatNotice('Deal finalized — ' + serviceName + ': ' + crmMoney(total)
-                    + ' total, ' + crmMoney(advance) + ' advance and ' + installments
-                    + ' installment(s) for the balance. Upload the payment proof under My Deals.');
-            }
-
+            await adminInsertDeal(spec);
             closePageModal('finalizeDealModal');
-            if (typeof nxToast === 'function') nxToast('Deal finalized for ' + serviceName + '.', 'success');
-            if (typeof window.loadAdminDealPayments === 'function') window.loadAdminDealPayments();
+            if (typeof nxToast === 'function') nxToast('Deal finalized for ' + spec.serviceName + '.', 'success');
         } catch (err) {
             const message = adminDealsSchemaMissing(err)
                 ? 'The deals table is missing. Run <code>' + escapeAdminHtml(ADMIN_DEALS_MIGRATION_FILE) + '</code> first.'
@@ -4581,6 +5198,311 @@ if (finalizeDealForm) {
         }
     });
 }
+
+/* ---------- client detail: Deals & Payments tab ---------- */
+
+// Which client the rendered cards belong to. Only the id is kept: every write
+// ends with a re-read, so the numbers on screen always come from the database.
+let clientDealPayClientId = '';
+
+window.loadClientDealsAndPayments = async function (clientId) {
+    const id = clientId || currentClientDetailId;
+    const list = document.getElementById('clientDealPayList');
+    const summary = document.getElementById('clientDealSummary');
+    if (!id || !list) return;
+
+    clientDealPayClientId = id;
+    list.innerHTML = crmTableMessage('Loading deals...');
+    if (summary) summary.innerHTML = '';
+
+    const dealsRes = await window.supabaseClient
+        .from('deals')
+        .select('id, client_id, service_id, service_name, total_amount, advance_amount, remaining_amount, installments_count, status, notes, created_at')
+        .eq('client_id', id)
+        .order('created_at', { ascending: false });
+
+    if (adminDealsSchemaMissing(dealsRes.error)) {
+        list.innerHTML = adminDealsNotice();
+        return;
+    }
+    if (dealsRes.error) {
+        list.innerHTML = crmTableMessage(escapeAdminHtml(dealsRes.error.message || 'Could not load the deals.'), true);
+        return;
+    }
+    // The page may have been closed or pointed at another client meanwhile.
+    if (clientDealPayClientId !== id) return;
+
+    const deals = dealsRes.data || [];
+    const dealIds = deals.map(function (deal) { return deal.id; });
+
+    let payments = [];
+    let paymentsError = null;
+    if (dealIds.length) {
+        const payRes = await window.supabaseClient
+            .from('payments')
+            .select('id, deal_id, client_id, amount_paid, payment_type, method, client_note, screenshot_url, status, admin_note, reviewed_at, created_at')
+            .in('deal_id', dealIds)
+            .order('created_at', { ascending: false });
+        if (payRes.error && !adminDealsSchemaMissing(payRes.error)) paymentsError = payRes.error;
+        payments = payRes.data || [];
+    }
+
+    renderClientDealSummary(deals, payments);
+    renderClientDealCards(deals, payments, paymentsError);
+};
+
+function renderClientDealSummary(deals, payments) {
+    const wrap = document.getElementById('clientDealSummary');
+    if (!wrap) return;
+
+    if (!deals || !deals.length) {
+        wrap.innerHTML = '';
+        return;
+    }
+
+    const sum = function (rows, key, filter) {
+        return (rows || []).filter(filter || function () { return true; })
+            .reduce(function (total, row) { return total + Number(row[key] || 0); }, 0);
+    };
+
+    const total = sum(deals, 'total_amount');
+    const advance = sum(deals, 'advance_amount');
+    const remaining = sum(deals, 'remaining_amount');
+    const approved = sum(payments, 'amount_paid', function (p) { return String(p.status || '') === 'approved'; });
+    const waiting = (payments || []).filter(function (p) { return String(p.status || '') === 'pending_approval'; }).length;
+
+    wrap.innerHTML = `
+        <div class="client-deal-stat"><span>Contracted</span><strong>${crmMoney(total)}</strong></div>
+        <div class="client-deal-stat"><span>Advance</span><strong>${crmMoney(advance)}</strong></div>
+        <div class="client-deal-stat"><span>Approved proofs</span><strong>${crmMoney(approved)}</strong></div>
+        <div class="client-deal-stat is-due"><span>Remaining (from the database)</span><strong>${crmMoney(remaining)}</strong></div>
+        ${waiting ? `<div class="client-deal-stat is-pending"><span>Proofs waiting</span><strong>${waiting}</strong></div>` : ''}
+    `;
+}
+
+function renderClientDealCards(deals, payments, paymentsError) {
+    const wrap = document.getElementById('clientDealPayList');
+    if (!wrap) return;
+
+    if (!deals || !deals.length) {
+        wrap.innerHTML = crmTableMessage('No deal has been finalized for this client yet. Open the <strong>Chat &amp; Finalize Deal</strong> tab, pick the conversation and press Finalize Deal.');
+        return;
+    }
+
+    const byDeal = {};
+    (payments || []).forEach(function (payment) {
+        if (!payment.deal_id) return;
+        if (!byDeal[payment.deal_id]) byDeal[payment.deal_id] = [];
+        byDeal[payment.deal_id].push(payment);
+    });
+
+    const notice = paymentsError
+        ? crmTableMessage('The payment proofs could not be read: ' + escapeAdminHtml(paymentsError.message || ''), true)
+        : '';
+
+    wrap.innerHTML = notice + deals.map(function (deal) {
+        return clientDealCardHtml(deal, byDeal[deal.id] || []);
+    }).join('');
+}
+
+function clientDealPaymentHtml(payment) {
+    const safeId = String(payment.id || '').replace(/[^a-zA-Z0-9-]/g, '');
+    const typeLabel = ADMIN_DEAL_PAY_TYPE_LABELS[payment.payment_type] || 'Payment';
+    const proof = dealPaymentProofLink(payment);
+    const waiting = String(payment.status || '') === 'pending_approval';
+
+    // Approving flips payments.status, which is exactly what the balance
+    // trigger watches; the deal is then re-read instead of patched here.
+    const actions = waiting
+        ? '<button type="button" class="btn btn-primary btn-sm" onclick="reviewDealPayment(\'' + safeId + '\',\'approved\')">'
+            + '<i class="fas fa-circle-check"></i> Approve</button>'
+            + '<button type="button" class="btn btn-outline btn-sm" onclick="reviewDealPayment(\'' + safeId + '\',\'rejected\')">'
+            + '<i class="fas fa-circle-xmark"></i> Reject</button>'
+        : '';
+
+    const note = payment.client_note
+        ? '<p class="client-deal-note"><i class="fas fa-quote-left"></i> ' + escapeAdminHtml(payment.client_note) + '</p>'
+        : '';
+    const adminNote = payment.admin_note
+        ? '<p class="client-deal-note is-admin"><i class="fas fa-user-shield"></i> ' + escapeAdminHtml(payment.admin_note) + '</p>'
+        : '';
+
+    return '<div class="client-deal-pay-row">'
+        + '<div class="client-deal-pay-main">'
+        + '<strong>' + crmMoney(payment.amount_paid) + '</strong>'
+        + '<small>' + escapeAdminHtml(typeLabel)
+        + (payment.method ? ' · ' + escapeAdminHtml(payment.method) : '')
+        + ' · ' + crmDate(payment.created_at) + '</small>'
+        + '</div>'
+        + adminDealPayPill(payment.status)
+        + '<div class="client-deal-pay-actions">' + proof + actions + '</div>'
+        + note
+        + adminNote
+        + '</div>';
+}
+
+function clientDealCardHtml(deal, payments) {
+    const safeId = String(deal.id || '').replace(/[^a-zA-Z0-9-]/g, '');
+    const installments = deal.installments_count == null ? 1 : deal.installments_count;
+    const rawStatus = String(deal.status || 'pending').toLowerCase();
+    const statusKey = ADMIN_DEAL_STATUS_LABELS[rawStatus] ? rawStatus : 'pending';
+
+    const statusOptions = Object.keys(ADMIN_DEAL_STATUS_LABELS).map(function (key) {
+        return '<option value="' + key + '"' + (key === statusKey ? ' selected' : '') + '>'
+            + escapeAdminHtml(ADMIN_DEAL_STATUS_LABELS[key]) + '</option>';
+    }).join('');
+
+    const notes = deal.notes
+        ? '<p class="client-deal-note"><i class="fas fa-quote-left"></i> ' + escapeAdminHtml(deal.notes) + '</p>'
+        : '';
+
+    const paymentRows = (payments || []).length
+        ? payments.map(clientDealPaymentHtml).join('')
+        : '<p class="admin-table-empty">No payment proof uploaded yet — the client uploads one from My Deals.</p>';
+
+    const money = function (value) {
+        return escapeAdminHtml(value === null || value === undefined ? '0' : String(value));
+    };
+
+    return '<article class="client-deal-card">'
+        + '<div class="client-deal-card-top">'
+        + '<div class="client-deal-who"><strong class="client-deal-service">'
+        + escapeAdminHtml(deal.service_name || 'General inquiry') + '</strong>'
+        + '<small>' + crmDate(deal.created_at) + ' · ' + escapeAdminHtml(String(installments))
+        + ' installment(s)</small></div>'
+        + '<div class="client-deal-card-actions">'
+        + adminDealStatusPill(deal.status)
+        + '<button type="button" class="btn btn-outline btn-sm" onclick="startClientDealEdit(\'' + safeId + '\')"'
+        + ' title="Edit the total, the advance and the installments"><i class="fas fa-pen"></i> Edit</button>'
+        + '</div>'
+        + '</div>'
+        + '<div class="client-deal-money">'
+        + '<div><span>Total</span><strong>' + crmMoney(deal.total_amount) + '</strong></div>'
+        + '<div><span>Advance</span><strong>' + crmMoney(deal.advance_amount) + '</strong></div>'
+        + '<div class="is-due"><span>Remaining</span><strong>' + crmMoney(deal.remaining_amount) + '</strong></div>'
+        + '</div>'
+        + notes
+        + '<form class="client-deal-edit-form" id="clientDealEdit-' + safeId + '" style="display:none;"'
+        + ' onsubmit="event.preventDefault(); saveClientDealEdit(\'' + safeId + '\');">'
+        + '<div class="admin-form-grid">'
+        + '<div class="form-group"><label>Total amount (PKR)</label>'
+        + '<input type="number" min="0" step="0.01" data-deal-field="total" value="' + money(deal.total_amount) + '" /></div>'
+        + '<div class="form-group"><label>Advance received (PKR)</label>'
+        + '<input type="number" min="0" step="0.01" data-deal-field="advance" value="' + money(deal.advance_amount) + '" /></div>'
+        + '</div>'
+        + '<div class="admin-form-grid">'
+        + '<div class="form-group"><label>Installments for the rest</label>'
+        + '<input type="number" min="1" max="120" step="1" data-deal-field="installments" value="' + escapeAdminHtml(String(installments)) + '" /></div>'
+        + '<div class="form-group"><label>Deal status</label>'
+        + '<select data-deal-field="status">' + statusOptions + '</select></div>'
+        + '</div>'
+        + '<p class="client-form-hint"><i class="fas fa-calculator"></i> The remaining balance is derived by the database '
+        + '(total − advance − approved payments), so it is not editable here.</p>'
+        + '<div class="client-form-actions">'
+        + '<button type="submit" class="btn btn-primary btn-sm" data-deal-save="1"><i class="fas fa-save"></i> Save deal</button>'
+        + '<button type="button" class="btn btn-outline btn-sm" onclick="cancelClientDealEdit(\'' + safeId + '\')">'
+        + '<i class="fas fa-times"></i> Cancel</button>'
+        + '</div>'
+        + '<div class="auth-status" id="clientDealEditMsg-' + safeId + '" role="status" aria-live="polite"></div>'
+        + '</form>'
+        + '<h5 class="client-deal-pay-title"><i class="fas fa-receipt"></i> Payment proofs</h5>'
+        + '<div class="client-deal-pay-list">' + paymentRows + '</div>'
+        + '</article>';
+}
+
+function clientDealEditForm(dealId) {
+    return document.getElementById('clientDealEdit-' + String(dealId || '').replace(/[^a-zA-Z0-9-]/g, ''));
+}
+
+function clientDealEditMessageId(dealId) {
+    return 'clientDealEditMsg-' + String(dealId || '').replace(/[^a-zA-Z0-9-]/g, '');
+}
+
+window.startClientDealEdit = function (dealId) {
+    const form = clientDealEditForm(dealId);
+    if (!form) return;
+    form.style.display = 'block';
+    clearAuthStatus(clientDealEditMessageId(dealId));
+    const total = form.querySelector('[data-deal-field="total"]');
+    if (total) {
+        total.focus();
+        if (total.select) total.select();
+    }
+};
+
+window.cancelClientDealEdit = function (dealId) {
+    const form = clientDealEditForm(dealId);
+    if (form) form.style.display = 'none';
+    clearAuthStatus(clientDealEditMessageId(dealId));
+};
+
+// Only the three inputs the admin owns are written. remaining_amount is
+// trigger-maintained, so writing it here would be overwritten by the next
+// payment anyway — it is re-read instead.
+window.saveClientDealEdit = async function (dealId) {
+    const form = clientDealEditForm(dealId);
+    if (!form) return;
+
+    const msgId = clientDealEditMessageId(dealId);
+    const fieldValue = function (name) {
+        const el = form.querySelector('[data-deal-field="' + name + '"]');
+        return el ? el.value : '';
+    };
+    const amount = function (name) {
+        return Number(String(fieldValue(name)).replace(/[^0-9.\-]/g, ''));
+    };
+
+    const total = amount('total');
+    const advance = amount('advance');
+    const installments = Math.max(1, Math.floor(amount('installments') || 1));
+    const rawStatus = String(fieldValue('status') || 'pending').toLowerCase();
+    const status = ADMIN_DEAL_STATUS_LABELS[rawStatus] ? rawStatus : 'pending';
+
+    // The service is not edited here, so the "pick a service" rule is skipped.
+    const problem = adminDealInputError({ total: total, advance: advance, serviceId: 'kept', customName: '' });
+    if (problem) {
+        setAuthStatus(msgId, 'error', problem);
+        return;
+    }
+
+    const btn = form.querySelector('[data-deal-save]');
+    const original = btn ? btn.innerHTML : '';
+    if (btn) { btn.disabled = true; btn.innerHTML = 'Saving...'; }
+    setAuthStatus(msgId, 'info', 'Saving the deal...');
+
+    try {
+        const res = await window.supabaseClient
+            .from('deals')
+            .update({
+                total_amount: total,
+                advance_amount: advance,
+                installments_count: installments,
+                status: status
+            })
+            .eq('id', dealId)
+            .select('id');
+        if (res.error) throw res.error;
+        // PostgREST answers 200 with zero rows when RLS filters the write.
+        if (!res.data || !res.data.length) {
+            throw new Error('The deal was not updated — only an admin account can edit a deal.');
+        }
+        if (typeof nxToast === 'function') nxToast('Deal updated — the database recalculated the balance.', 'success');
+        await loadClientDealsAndPayments(clientDealPayClientId);
+    } catch (err) {
+        setAuthStatus(msgId, 'error', escapeAdminHtml(err && err.message ? err.message : 'Could not update the deal.'));
+    } finally {
+        if (btn) { btn.disabled = false; btn.innerHTML = original; }
+    }
+};
+
+// Called after a proof is approved/rejected: the open client record (if any)
+// re-reads its deals so the balance on screen matches the database.
+window.refreshClientDetailDealsTab = function () {
+    const page = document.getElementById('clientDetailPage');
+    if (!page || page.style.display !== 'block') return;
+    if (!currentClientDetailId) return;
+    loadClientDealsAndPayments(currentClientDetailId);
+};
 
 /* ---------- PAYMENT APPROVAL QUEUE (Deal Payments tab) ---------- */
 
@@ -4837,6 +5759,8 @@ window.reviewDealPayment = async function (paymentId, decision) {
             : 'Payment rejected. The client can upload a new proof.', 'success');
     }
     window.loadAdminDealPayments();
+    // The open client record shows the same balance, so it is re-read too.
+    if (typeof window.refreshClientDetailDealsTab === 'function') window.refreshClientDetailDealsTab();
 };
 
 /* ---------- REALTIME ---------- */

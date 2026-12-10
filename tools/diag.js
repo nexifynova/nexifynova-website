@@ -54,7 +54,18 @@ const PROBE = `(function () {
         projectCards: count('#projectsGrid .project-card'),
         blogGridHtml: text('blogGrid'),
         blogCards: count('#blogGrid .blog-card'),
-        heroVisible: state('home')
+        heroVisible: state('home'),
+        clientDetailPage: state('clientDetailPage'),
+        clientSubnavTabs: count('.client-subnav button'),
+        clientTabProfile: state('clientTabProfile'),
+        clientTabChat: state('clientTabChat'),
+        clientTabDeals: state('clientTabDeals'),
+        chatMountChildren: count('#clientChatMount > *'),
+        threadHomeChildren: count('#liveChatThreadHome > *'),
+        guestRows: count('.crm-click-row'),
+        guestModal: state('guestInquiryModal'),
+        dealCards: count('#clientDealPayList .client-deal-card'),
+        dealStats: count('#clientDealSummary .client-deal-stat')
     }, null, 2);
 })()`;
 
