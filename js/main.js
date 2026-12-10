@@ -211,8 +211,6 @@ document.addEventListener('keydown', function(event) {
         document.querySelectorAll('.page-modal').forEach(m => {
             if (m.style.display === 'block') { m.style.display = 'none'; document.body.style.overflow = 'auto'; }
         });
-        const clientProfile = document.getElementById('clientProfileModal');
-        if (clientProfile && clientProfile.style.display === 'flex') { closeClientProfile(); }
         const adminPopup = document.getElementById('adminLoginModal');
         if (adminPopup && adminPopup.style.display === 'flex' && typeof window.closeAdminLoginModal === 'function') {
             window.closeAdminLoginModal(true);
@@ -508,6 +506,8 @@ async function routeAfterPasswordLogin(session) {
     }
     if (typeof window.openClientServices === 'function') {
         await window.openClientServices();
+    } else if (typeof window.openClientDashboard === 'function') {
+        await window.openClientDashboard('profile');
     } else {
         openPageModal('profilePage');
         loadProfile();
@@ -562,14 +562,354 @@ window.logoutUser = async function() {
 
 function loadProfile() {
     if (!currentUser) return;
-    const setVal = (id, val) => { const el = document.getElementById(id); if(el) el.value = val; };
+    const setVal = (id, val) => { const el = document.getElementById(id); if(el) el.value = val || ''; };
     setVal('profileName', currentUser.name || '');
     setVal('profileEmail', currentUser.email || '');
     setVal('profilePhone', currentUser.phone || '');
     setVal('profileCity', currentUser.city || '');
     setVal('profileBusiness', currentUser.business || '');
     setVal('profileBizType', currentUser.biz_type || '');
+    renderClientDashboardHead(currentUser);
+    clearProfileBanner();
+    markProfileFormClean();
 }
+
+/* ============================================================
+   CLIENT DASHBOARD (the profile page)
+   ------------------------------------------------------------
+   Three tabs - My Profile / My Inquiries & Deals / Messages -
+   under a small identity header. The order flow itself
+   ("Connect to Company") moved to the Services page.
+   ============================================================ */
+
+// Mirrored copy of the signed-in client's profile. public.profiles stays the
+// single source of truth; this mirror only lets an already-open screen (the
+// admin's Client Detail page, or a second tab) repaint immediately after the
+// client presses "Save Changes" instead of waiting for a full reload.
+const CLIENT_PROFILE_CACHE_PREFIX = 'nexify_client_profile:';
+
+function clientProfileCacheKey(id) {
+    return CLIENT_PROFILE_CACHE_PREFIX + id;
+}
+
+// "Muhammad Ali" -> "MA". Falls back to the email, then to the brand.
+function clientInitials(name, email) {
+    const source = String(name || '').trim() || String(email || '').trim();
+    if (!source) return 'NN';
+    const parts = source.split(/[\s._@+\-]+/).filter(Boolean);
+    if (!parts.length) return 'NN';
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return (parts[0].charAt(0) + parts[parts.length - 1].charAt(0)).toUpperCase();
+}
+
+// The shape both dashboards read, so a row from Supabase and a row from the
+// local mirror render identically.
+function clientProfileSnapshot(profile) {
+    const row = profile || {};
+    return {
+        id: row.id || '',
+        name: row.name || '',
+        email: row.email || '',
+        phone: row.phone || '',
+        city: row.city || '',
+        business: row.business || '',
+        biz_type: row.biz_type || '',
+        client_reg_id: row.client_reg_id || '',
+        status: row.status || '',
+        created_at: row.created_at || ''
+    };
+}
+
+// Fills the identity strip above the dashboard tabs. Everything is optional: a
+// project that has not run the client-registry migration simply hides the
+// registry pill instead of printing an empty badge.
+function renderClientDashboardHead(profile) {
+    const data = clientProfileSnapshot(profile);
+    const initials = document.getElementById('clientDashInitials');
+    const name = document.getElementById('clientDashName');
+    const email = document.getElementById('clientDashEmail');
+    const regPill = document.getElementById('clientDashRegId');
+    const sincePill = document.getElementById('clientDashSince');
+
+    if (initials) initials.textContent = clientInitials(data.name, data.email);
+    if (name) name.textContent = data.name || 'Client';
+    if (email) email.textContent = data.email || 'No email on file';
+
+    if (regPill) {
+        const chip = regPill.querySelector('span') || regPill;
+        if (data.client_reg_id) {
+            chip.textContent = data.client_reg_id;
+            regPill.style.display = '';
+        } else {
+            regPill.style.display = 'none';
+        }
+    }
+
+    if (sincePill) {
+        const chip = sincePill.querySelector('span') || sincePill;
+        chip.textContent = data.created_at ? 'Member since ' + clientDate(data.created_at) : 'Client account';
+    }
+}
+
+function cacheClientProfile(profile) {
+    const data = clientProfileSnapshot(profile);
+    if (!data.id) return;
+    try {
+        localStorage.setItem(clientProfileCacheKey(data.id), JSON.stringify({
+            profile: data,
+            updated_at: new Date().toISOString()
+        }));
+    } catch (err) { /* storage disabled: the database row is still current */ }
+
+    // Same-tab notification. The `storage` event only fires in OTHER tabs, so
+    // the admin Client Detail page listens for both.
+    try {
+        document.dispatchEvent(new CustomEvent('nexify:clientprofile', {
+            detail: { id: data.id, profile: data }
+        }));
+    } catch (err) { /* very old browser: nothing to sync live */ }
+}
+
+/* ---------- save banner + dirty tracking ---------- */
+
+function setProfileBanner(kind, message) {
+    const box = document.getElementById('profileSuccess');
+    const text = document.getElementById('profileSuccessText');
+    if (!box) return;
+    const icon = box.querySelector('i');
+    box.classList.toggle('is-error', kind === 'error');
+    if (icon) icon.className = kind === 'error' ? 'fas fa-circle-exclamation' : 'fas fa-circle-check';
+    if (text) text.textContent = message || '';
+    box.style.display = message ? 'flex' : 'none';
+}
+
+function clearProfileBanner() {
+    setProfileBanner('success', '');
+}
+
+// Serialised form state, so "Save Changes" can stay disabled until something
+// has actually changed.
+function profileFormValues() {
+    const read = (id) => {
+        const el = document.getElementById(id);
+        return el ? String(el.value || '').trim() : '';
+    };
+    return JSON.stringify({
+        name: read('profileName'),
+        email: read('profileEmail'),
+        phone: read('profilePhone'),
+        city: read('profileCity'),
+        business: read('profileBusiness'),
+        biz_type: read('profileBizType')
+    });
+}
+
+let profileFormBaseline = null;
+
+function markProfileFormClean() {
+    profileFormBaseline = profileFormValues();
+    syncProfileSaveState();
+}
+
+function syncProfileSaveState() {
+    const btn = document.getElementById('profileSaveBtn');
+    if (!btn || btn.dataset.saving === '1') return;
+    const dirty = profileFormBaseline === null || profileFormValues() !== profileFormBaseline;
+    btn.disabled = !dirty;
+    btn.title = dirty ? 'Save your changes' : 'Nothing to save yet';
+}
+
+function setProfileSaving(isSaving) {
+    const btn = document.getElementById('profileSaveBtn');
+    if (!btn) return;
+    btn.dataset.saving = isSaving ? '1' : '0';
+    btn.disabled = !!isSaving;
+    btn.innerHTML = isSaving
+        ? '<i class="fas fa-circle-notch fa-spin"></i> Saving...'
+        : '<i class="fas fa-floppy-disk"></i> Save Changes';
+    if (!isSaving) syncProfileSaveState();
+}
+
+/* ---------- dashboard tabs ---------- */
+
+window.switchClientDashboard = function (tab) {
+    const key = (tab === 'deals' || tab === 'messages') ? tab : 'profile';
+    const sections = {
+        profile: 'clientDashboardProfile',
+        deals: 'clientDashboardDeals',
+        messages: 'clientDashboardMessages'
+    };
+    const buttons = {
+        profile: 'clientDashTabProfile',
+        deals: 'clientDashTabDeals',
+        messages: 'clientDashTabMessages'
+    };
+
+    Object.keys(sections).forEach(name => {
+        const section = document.getElementById(sections[name]);
+        if (section) section.style.display = name === key ? 'block' : 'none';
+        const btn = document.getElementById(buttons[name]);
+        if (btn) {
+            const isActive = name === key;
+            btn.classList.toggle('active', isActive);
+            btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+        }
+    });
+
+    if (key === 'deals') loadClientDashboardDeals();
+};
+
+// Opens the client dashboard on a given tab. Used by the navbar dropdown, the
+// Services page and every dashboard deep link.
+window.openClientDashboard = async function (tab) {
+    let user = currentUser;
+
+    if (!user && typeof getClientSessionUser === 'function') {
+        const sessionUser = await getClientSessionUser();
+        if (!sessionUser) {
+            if (typeof setAuthIntent === 'function') setAuthIntent('client');
+            openAuthPageModal('loginPage');
+            setAuthStatus('loginStatus', 'info', 'Please sign in to open your client dashboard.');
+            return;
+        }
+        await fetchUserProfile(sessionUser.id);
+        user = currentUser;
+    }
+
+    if (!user) {
+        if (typeof setAuthIntent === 'function') setAuthIntent('client');
+        openAuthPageModal('loginPage');
+        setAuthStatus('loginStatus', 'info', 'Please sign in to open your client dashboard.');
+        return;
+    }
+
+    // Employees have their own portal; never drop them into the client one.
+    if (user.role === 'employee' && typeof window.openEmployeeDashboard === 'function') {
+        await window.openEmployeeDashboard();
+        return;
+    }
+
+    openPageModal('profilePage');
+    loadProfile();
+    window.switchClientDashboard(tab || 'profile');
+};
+
+/* ---------- tab 2: inquiries & deals ---------- */
+
+async function loadClientDashboardDeals() {
+    const list = document.getElementById('clientDashDealsList');
+    if (!list) return;
+
+    const setStat = (id, value) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = String(value);
+    };
+
+    const user = typeof getClientSessionUser === 'function' ? await getClientSessionUser() : null;
+    if (!user) {
+        list.innerHTML = '<p class="admin-table-empty">Sign in again to see your deals.</p>';
+        return;
+    }
+
+    list.innerHTML = '<p class="admin-table-empty">Loading your deals...</p>';
+
+    const [inquiriesRes, ordersRes] = await Promise.all([
+        window.supabaseClient
+            .from('inquiries')
+            .select('id, service_id, message, status, created_at')
+            .eq('user_id', user.id)
+            .order('created_at', { ascending: false }),
+        window.supabaseClient
+            .from('orders')
+            .select('id, order_id_string, service_id, status, payment_status, total_amount, advance_paid, expected_delivery_date, created_at')
+            .eq('user_id', user.id)
+            .order('created_at', { ascending: false })
+    ]);
+
+    if (inquiriesRes.error && ordersRes.error) {
+        list.innerHTML = '<p class="admin-table-empty admin-table-error">'
+            + escapeClientHtml(inquiriesRes.error.message || 'Could not load your deals.')
+            + '</p>';
+        return;
+    }
+
+    const inquiries = inquiriesRes.data || [];
+    const orders = ordersRes.data || [];
+    const openDeals = inquiries.filter(item => {
+        const status = String(item.status || 'pending').toLowerCase();
+        return status === 'pending' || status === 'in_discussion';
+    }).length;
+
+    setStat('clientDashStatInquiries', inquiries.length);
+    setStat('clientDashStatOpen', openDeals);
+    setStat('clientDashStatOrders', orders.length);
+
+    if (!inquiries.length && !orders.length) {
+        list.innerHTML = '<div class="client-empty-state">'
+            + '<i class="fas fa-handshake"></i>'
+            + '<h3>No deals yet</h3>'
+            + '<p>When you inquire about a service it appears here with its status, and it becomes a confirmed order as soon as the team marks the deal done.</p>'
+            + '<button type="button" class="btn btn-primary" onclick="closePageModal(\'profilePage\'); openClientServices(); return false;">'
+            + '<i class="fas fa-layer-group"></i> Browse Services</button>'
+            + '</div>';
+        return;
+    }
+
+    // Service names: the dashboard is not guaranteed to have loaded the service
+    // list, so the ids referenced by these rows are resolved on demand.
+    const serviceIds = [...new Set(inquiries.concat(orders).map(row => row.service_id).filter(Boolean))];
+    const serviceById = {};
+    (clientServicesCache || []).forEach(service => { serviceById[service.id] = service; });
+    const missingIds = serviceIds.filter(id => !serviceById[id]);
+    if (missingIds.length) {
+        const { data } = await window.supabaseClient.from('services').select('id, name').in('id', missingIds);
+        (data || []).forEach(service => { serviceById[service.id] = service; });
+    }
+
+    let html = '';
+
+    if (inquiries.length) {
+        html += '<h4 class="client-deal-group-title"><i class="fas fa-inbox"></i> Inquiries</h4>';
+        html += inquiries.map(item => {
+            const service = item.service_id ? serviceById[item.service_id] : null;
+            return `
+                <div class="client-inquiry-card">
+                    <div class="inquiry-top">
+                        <span class="inquiry-service">${escapeClientHtml(service && service.name ? service.name : 'Service inquiry')}</span>
+                        <span class="inquiry-date">${clientDate(item.created_at)}</span>
+                        ${inquiryStatusPill(item.status)}
+                    </div>
+                    <p class="inquiry-message">${escapeClientHtml(item.message || '')}</p>
+                </div>`;
+        }).join('');
+    }
+
+    if (orders.length) {
+        html += '<h4 class="client-deal-group-title"><i class="fas fa-box"></i> Confirmed orders</h4>';
+        html += orders.map(order => {
+            const service = order.service_id ? serviceById[order.service_id] : null;
+            const serviceName = service ? service.name : (order.service_id ? 'Service' : 'No service linked');
+            const total = clientNumber(order.total_amount);
+            const advance = clientNumber(order.advance_paid);
+            return `
+                <div class="client-order-card">
+                    <div class="order-top">
+                        <span class="order-id">${escapeClientHtml(order.order_id_string || 'Order')}<small>${escapeClientHtml(serviceName)}</small></span>
+                        <span class="order-pills">${clientOrderStatusPill(order.status)}${clientPaymentStatusPill(order.payment_status)}</span>
+                    </div>
+                    <div class="order-grid">
+                        <div class="order-field"><span>Total</span><strong>${clientMoney(total)}</strong></div>
+                        <div class="order-field"><span>Advance Paid</span><strong>${clientMoney(advance)}</strong></div>
+                        <div class="order-field"><span>Balance</span><strong>${clientMoney(total - advance)}</strong></div>
+                        <div class="order-field"><span>Expected Delivery</span><strong>${clientDate(order.expected_delivery_date)}</strong></div>
+                    </div>
+                </div>`;
+        }).join('');
+    }
+
+    list.innerHTML = html;
+}
+window.loadClientDashboardDeals = loadClientDashboardDeals;
 
 const regForm = document.getElementById('registerForm');
 if(regForm) {
@@ -694,27 +1034,71 @@ if(logForm) {
 
 const profForm = document.getElementById('profileForm');
 if(profForm) {
+    // Live dirty state: the Save button only becomes clickable once a field
+    // actually differs from what the database holds.
+    profForm.addEventListener('input', () => { syncProfileSaveState(); clearProfileBanner(); });
+    profForm.addEventListener('change', () => { syncProfileSaveState(); clearProfileBanner(); });
+
     profForm.addEventListener('submit', async function(e) {
         e.preventDefault();
         if (!currentUser) { alert('Please sign in first.'); return; }
+        if (!window.supabaseClient) {
+            setProfileBanner('error', 'The database client did not start. Reload the page and try again.');
+            return;
+        }
 
         const updatedData = {
             name: document.getElementById('profileName').value.trim(),
+            email: document.getElementById('profileEmail').value.trim(),
             phone: document.getElementById('profilePhone').value.trim(),
             city: document.getElementById('profileCity').value.trim(),
             business: document.getElementById('profileBusiness').value.trim(),
             biz_type: document.getElementById('profileBizType').value.trim()
         };
 
+        if (!updatedData.name) { setProfileBanner('error', 'Your full name cannot be empty.'); return; }
+        if (!updatedData.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(updatedData.email)) {
+            setProfileBanner('error', 'Please enter a valid contact email address.');
+            return;
+        }
+
+        setProfileSaving(true);
+        clearProfileBanner();
+
         try {
-            const { error } = await window.supabaseClient.from('profiles').update(updatedData).eq('id', currentUser.id);
-            if (error) { alert('Error updating profile: ' + error.message); return; }
-            
-            currentUser = { ...currentUser, ...updatedData };
+            // `.select()` is what tells a blocked write (row level security
+            // returns 0 rows and no error) apart from a real save.
+            const { data, error } = await window.supabaseClient
+                .from('profiles')
+                .update(updatedData)
+                .eq('id', currentUser.id)
+                .select('*');
+
+            if (error) {
+                setProfileSaving(false);
+                setProfileBanner('error', 'Could not save your profile: ' + (error.message || 'unknown error'));
+                return;
+            }
+            if (!data || !data.length) {
+                setProfileSaving(false);
+                setProfileBanner('error', 'Nothing was saved - the profiles row level security policies blocked this account.');
+                return;
+            }
+
+            // The database row is the source of truth; the returned row is used
+            // so any server-side default (status, client_reg_id, created_at) is
+            // reflected immediately.
+            currentUser = { ...currentUser, ...(data[0] || updatedData) };
             updateNavbarUser();
-            document.getElementById('profileSuccess').style.display = 'block';
-            setTimeout(() => { document.getElementById('profileSuccess').style.display = 'none'; }, 3000);
-        } catch (err) { alert('Error updating profile.'); }
+            renderClientDashboardHead(currentUser);
+            markProfileFormClean();
+            setProfileSaving(false);
+            cacheClientProfile(currentUser);
+            setProfileBanner('success', 'Profile updated successfully. The admin team sees these details right away.');
+        } catch (err) {
+            setProfileSaving(false);
+            setProfileBanner('error', 'Could not save your profile. Check your connection and try again.');
+        }
     });
 }
 
@@ -945,9 +1329,11 @@ async function finishGoogleLogin(session, viaGoogle) {
     nxToast(prefix + who + '. Opening your client dashboard.', 'success');
     if (typeof window.openClientServices === 'function') {
         await window.openClientServices();
+    } else if (typeof window.openClientDashboard === 'function') {
+        // Client dashboard module unavailable: the profile page (now a real
+        // dashboard) is the closest real page.
+        await window.openClientDashboard('profile');
     } else {
-        // Client dashboard module unavailable: the profile page is the closest
-        // real page, and it is where the client dashboard is launched from.
         openAuthPageModal('profilePage');
         if (typeof loadProfile === 'function') loadProfile();
     }

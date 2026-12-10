@@ -1098,35 +1098,6 @@ html.auth-loading #userDropdownMenu > li#dropdownDivider {
 .fade-in:nth-child(5) { transition-delay: 0.25s; }
 .fade-in:nth-child(6) { transition-delay: 0.30s; }
 
-/* ===== CLIENT PROFILE MODAL ===== */
-.client-profile-modal {
-    display: none; position: fixed; inset: 0; z-index: 6000;
-    background: var(--scrim); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
-    justify-content: center; align-items: center; padding: 40px 24px; animation: lightboxFade 0.3s ease;
-}
-.client-profile-modal .profile-card {
-    background: var(--bg-card); border-radius: var(--radius-lg); max-width: 520px; width: 100%;
-    padding: 36px 32px; border: 1px solid var(--border-subtle); box-shadow: var(--shadow-pop);
-    position: relative; max-height: 90vh; overflow-y: auto; animation: lightboxFade 0.3s ease;
-}
-.client-profile-modal .profile-card .close-profile-btn {
-    position: absolute; top: 12px; right: 16px; font-size: 1.5rem;
-    background: none; border: none; color: var(--text-muted); cursor: pointer;
-    transition: all var(--transition); width: 40px; height: 40px; border-radius: 50%;
-    display: flex; align-items: center; justify-content: center;
-}
-.client-profile-modal .profile-card .close-profile-btn:hover { background: var(--accent-tint); color: var(--accent); transform: rotate(90deg); }
-.client-profile-modal .profile-card .profile-avatar {
-    width: 80px; height: 80px; border-radius: 50%; background: var(--accent-tint);
-    display: flex; align-items: center; justify-content: center; font-size: 2.2rem;
-    color: var(--accent); border: 1px solid var(--accent-tint-border); margin: 0 auto 16px;
-}
-.client-profile-modal .profile-card h3 { text-align: center; font-size: 1.35rem; font-weight: 700; margin-bottom: 4px; }
-.client-profile-modal .profile-card .profile-email { text-align: center; color: var(--text-muted); font-size: 0.95rem; margin-bottom: 20px; }
-.client-profile-modal .profile-card .profile-detail { display: flex; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid var(--border-subtle); font-size: 0.9rem; }
-.client-profile-modal .profile-card .profile-detail .label { color: var(--text-muted); font-weight: 500; }
-.client-profile-modal .profile-card .profile-detail .value { color: var(--text-primary); font-weight: 500; text-align: right; }
-
 /* ===== SIGN-IN INTENT SWITCH (Employee vs Outsider User) ===== */
 .auth-intent-switch {
     display: flex; gap: 10px; margin-bottom: 14px;
@@ -1223,7 +1194,6 @@ html.auth-loading #userDropdownMenu > li#dropdownDivider {
     .date-filter label { flex-wrap: wrap; }
     .admin-item { flex-direction: column; align-items: stretch; }
     .admin-item .item-actions { justify-content: flex-end; }
-    .client-profile-modal .profile-card { padding: 28px 20px; }
 }
 @media (max-width: 480px) {
     .services-grid { grid-template-columns: 1fr; }
@@ -1245,9 +1215,6 @@ html.auth-loading #userDropdownMenu > li#dropdownDivider {
     .dashboard-stats { grid-template-columns: 1fr 1fr; gap: 10px; }
     .stat-card .stat-number { font-size: 1.4rem; }
     .admin-item .item-actions .icon-btn { width: 32px; height: 32px; font-size: 0.85rem; }
-    .client-profile-modal .profile-card { padding: 20px 16px; }
-    .client-profile-modal .profile-card .profile-detail { flex-direction: column; align-items: flex-start; gap: 2px; }
-    .client-profile-modal .profile-card .profile-detail .value { text-align: left; }
 }
 
 /* ============================================================

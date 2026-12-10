@@ -383,6 +383,9 @@ window.switchTab = function (tab) {
     // Client inquiries change while the dashboard stays open, so re-read them
     // every time the tab is opened.
     if (tab === 'inquiries' && typeof loadAdminInquiries === 'function') loadAdminInquiries();
+    // Client records change while the dashboard stays open (a client saving
+    // their profile), so the register is re-read every time it is opened.
+    if (tab === 'clients' && typeof loadClients === 'function') loadClients();
     if (tab === 'orders' && typeof loadAdminOrders === 'function') loadAdminOrders();
     if (tab === 'revenue' && typeof loadAdminRevenue === 'function') loadAdminRevenue();
     // js/chat.js owns the live chat pane; it may have failed to load, so the
@@ -1201,45 +1204,507 @@ window.deleteMessage = async function (id) {
     loadMessages(); window.updateDashboardStats();
 };
 
-async function loadClients() {
-    const list = document.getElementById('clientsList');
-    if (!list) return;
-    list.innerHTML = '<p style="text-align:center;">Loading...</p>';
-    const { data, error } = await window.supabaseClient.from('profiles').select('*').eq('role', 'client').order('name');
-    if (error) { list.innerHTML = '<p style="color:red;">Error.</p>'; return; }
-    if (!data || data.length === 0) { list.innerHTML = '<p style="color:var(--text-muted); text-align:center;">No clients.</p>'; return; }
-    list.innerHTML = data.map(c => `
-        <div class="admin-item">
-            <div class="item-content">
-                <strong>${c.name}</strong>
-                <small>${c.email}</small>
-            </div>
-            <div class="item-actions">
-                <button class="btn btn-outline" onclick="viewClientProfile('${c.id}')" style="padding:4px 10px; font-size:0.75rem;"><i class="fas fa-eye"></i> View</button>
-            </div>
-        </div>
-    `).join('');
+/* ============================================================
+   CLIENT MANAGEMENT (admin -> Clients)
+   ------------------------------------------------------------
+   Two registers live in the same tab:
+     registered  public.profiles where role = 'client'
+     guests      public.messages (the public Contact form, which never
+                 signs anyone in) + any public.inquiries row without a
+                 user_id (visitors who never created an account)
+
+   A client name opens #clientDetailPage. That page reads the same
+   public.profiles row the client dashboard writes, so an edit saved
+   by the client is visible here without any copy step; a localStorage
+   mirror + event only saves the round trip while the page is open.
+   ============================================================ */
+
+const CLIENTS_MIGRATION = 'supabase/migrations/20261216_client_registry_ids.sql';
+
+let adminClientsCache = [];          // registered clients (profiles.role = 'client')
+let adminGuestInquiryCache = [];     // contact-form messages + inquiries with no account
+let adminClientEmailMap = {};        // lowercased email -> NN-CL-### (guest/registered overlap)
+let clientAdminView = 'registered';  // 'registered' | 'guests'
+let currentClientDetailId = null;
+let clientSearchTerm = '';
+let guestSearchTerm = '';
+
+// "NN-CL-001" ids. The database assigns them (public.profiles.client_reg_id);
+// the derived fallback keeps this screen working on a project that has not run
+// the migration yet, numbering clients oldest-first so the value stays stable.
+function clientRegIdMap(rows) {
+    const list = Array.isArray(rows) ? rows.slice() : [];
+    list.sort(function (a, b) {
+        const ta = a && a.created_at ? new Date(a.created_at).getTime() : 0;
+        const tb = b && b.created_at ? new Date(b.created_at).getTime() : 0;
+        if (ta !== tb) return ta - tb;
+        return String(a && a.id).localeCompare(String(b && b.id));
+    });
+    const map = {};
+    list.forEach(function (row, index) {
+        if (!row || !row.id) return;
+        map[row.id] = row.client_reg_id || ('NN-CL-' + String(index + 1).padStart(3, '0'));
+    });
+    return map;
 }
 
-window.viewClientProfile = async function (id) {
-    const { data } = await window.supabaseClient.from('profiles').select('*').eq('id', id).maybeSingle();
-    if (!data) { alert('Not found.'); return; }
-    const set = (elId, val) => { const el = document.getElementById(elId); if (el) el.textContent = val || 'â€”'; };
-    set('clientProfileName', data.name);
-    set('clientProfileEmail', data.email);
-    set('cpPhone', data.phone);
-    set('cpCity', data.city);
-    set('cpBusiness', data.business);
-    set('cpBizType', data.biz_type);
-    set('cpDate', data.created_at ? new Date(data.created_at).toLocaleDateString() : 'â€”');
-    const modal = document.getElementById('clientProfileModal');
-    if (modal) modal.style.display = 'flex';
+// Guests are the visitors with no account. Two real sources write those rows:
+//   - public.messages  - the public Contact form, which never signs anyone in
+//                        (js/main.js posts to it) and has no user_id column;
+//   - public.inquiries - the CRM flow, which normally requires a session, so a
+//                        row without user_id is a legacy guest row.
+// Both are normalised to one shape so the register renders a single table.
+function normalizeGuestInquiry(row, source) {
+    const isMessage = source === 'message';
+    return {
+        key: (isMessage ? 'message:' : 'inquiry:') + String(row.id),
+        name: row.name || '',
+        email: row.email || '',
+        phone: row.phone || '',
+        interest: isMessage ? 'Contact form' : (row.service || row.service_name || ''),
+        message: row.message || '',
+        // Contact-form rows have no workflow status yet: pending is what the
+        // admin CRM calls an inquiry nobody has picked up.
+        status: isMessage ? 'pending' : (row.status || 'pending'),
+        created_at: row.created_at || row.date || ''
+    };
+}
+
+function guestInquiryTime(row) {
+    const value = row && row.created_at ? row.created_at : '';
+    const stamp = new Date(value).getTime();
+    return isNaN(stamp) ? 0 : stamp;
+}
+
+async function loadClients() {
+    const wrap = document.getElementById('clientsTableWrap');
+    const guestWrap = document.getElementById('clientsGuestsWrap');
+    if (!wrap && !guestWrap) return;
+
+    if (wrap) wrap.innerHTML = crmTableMessage('Loading registered users...');
+    if (guestWrap) guestWrap.innerHTML = crmTableMessage('Loading guest inquiries...');
+
+    const [profilesRes, inquiriesRes, messagesRes] = await Promise.all([
+        window.supabaseClient.from('profiles').select('*').eq('role', 'client').order('created_at', { ascending: false }),
+        window.supabaseClient.from('inquiries').select('*').order('created_at', { ascending: false }),
+        // Ordered by id, not created_at: rows written before that column
+        // existed would sort as NULL and jump to the top.
+        window.supabaseClient.from('messages').select('*').order('id', { ascending: false })
+    ]);
+
+    if (profilesRes.error) {
+        if (wrap) {
+            wrap.innerHTML = crmTableMessage(
+                escapeAdminHtml(profilesRes.error.message || 'Could not load registered users.')
+                + '<br><small>If the registry column is missing, run ' + escapeAdminHtml(CLIENTS_MIGRATION) + ' in the Supabase SQL Editor.</small>',
+                true
+            );
+        }
+    } else {
+        adminClientsCache = profilesRes.data || [];
+        // A guest that later signed up shows up in both registers; remember the
+        // registry id so the guest row can say "already registered".
+        const regIds = clientRegIdMap(adminClientsCache);
+        adminClientEmailMap = {};
+        adminClientsCache.forEach(function (row) {
+            const key = String(row.email || '').trim().toLowerCase();
+            if (key) adminClientEmailMap[key] = regIds[row.id] || '';
+        });
+        renderRegisteredClients();
+    }
+
+    if (!guestWrap) return;
+
+    // One merged, newest-first register. A source that failed is reported
+    // without hiding the rows the other source did return.
+    const guests = [];
+    const guestErrors = [];
+
+    if (inquiriesRes.error) {
+        guestErrors.push('inquiries - ' + escapeAdminHtml(inquiriesRes.error.message || 'could not be read'));
+    } else {
+        (inquiriesRes.data || []).forEach(function (row) {
+            if (!row.user_id) guests.push(normalizeGuestInquiry(row, 'inquiry'));
+        });
+    }
+
+    if (messagesRes.error) {
+        guestErrors.push('messages - ' + escapeAdminHtml(messagesRes.error.message || 'could not be read'));
+    } else {
+        (messagesRes.data || []).forEach(function (row) {
+            guests.push(normalizeGuestInquiry(row, 'message'));
+        });
+    }
+
+    adminGuestInquiryCache = guests.sort(function (a, b) {
+        return guestInquiryTime(b) - guestInquiryTime(a);
+    });
+
+    renderGuestInquiries();
+
+    if (guestErrors.length && guestWrap) {
+        guestWrap.insertAdjacentHTML('beforeend', crmTableMessage(
+            'Some guest sources could not be read: ' + guestErrors.join('; ')
+            + (messagesRes.error ? '<br><small>Run ' + escapeAdminHtml(INQUIRIES_MIGRATION) + ' in the Supabase SQL Editor if the CRM tables are missing.</small>' : ''),
+            true
+        ));
+    }
+}
+window.loadClients = loadClients;
+
+function renderRegisteredClients() {
+    const wrap = document.getElementById('clientsTableWrap');
+    if (!wrap) return;
+
+    const term = clientSearchTerm.trim().toLowerCase();
+    const regIds = clientRegIdMap(adminClientsCache);
+    const rows = adminClientsCache.filter(function (row) {
+        if (!term) return true;
+        const haystack = [row.name, row.email, row.phone, row.city, row.business, row.biz_type, regIds[row.id]]
+            .join(' ').toLowerCase();
+        return haystack.indexOf(term) !== -1;
+    });
+
+    if (!adminClientsCache.length) {
+        wrap.innerHTML = crmTableMessage('No registered clients yet. Accounts created through the Sign Up form appear here.');
+        return;
+    }
+    if (!rows.length) {
+        wrap.innerHTML = crmTableMessage('No client matches "' + escapeAdminHtml(clientSearchTerm) + '".');
+        return;
+    }
+
+    wrap.innerHTML = `
+        <table class="admin-table">
+            <thead>
+                <tr>
+                    <th>Client ID</th>
+                    <th>Name</th>
+                    <th>Email</th>
+                    <th>Registered</th>
+                    <th style="text-align:right;">Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                ${rows.map(function (row) {
+                    const id = escapeAdminHtml(row.id);
+                    const regId = regIds[row.id] || 'NN-CL-000';
+                    const business = row.business
+                        ? `<span class="client-table-note">${escapeAdminHtml(row.business)}</span>`
+                        : '';
+                    return `
+                    <tr>
+                        <td><span class="client-reg-id">${escapeAdminHtml(regId)}</span></td>
+                        <td>
+                            <button type="button" class="client-name-btn" onclick="openClientDetail('${id}')">${escapeAdminHtml(row.name || 'Unnamed client')}</button>
+                            ${business}
+                        </td>
+                        <td class="cell-muted">${escapeAdminHtml(row.email || 'No email')}</td>
+                        <td class="cell-muted">${crmDate(row.created_at)}</td>
+                        <td>
+                            <div class="cell-actions">
+                                <button type="button" class="btn btn-outline btn-sm" onclick="openClientDetail('${id}')"><i class="fas fa-eye"></i> Open</button>
+                            </div>
+                        </td>
+                    </tr>`;
+                }).join('')}
+            </tbody>
+        </table>`;
+}
+
+function renderGuestInquiries() {
+    const wrap = document.getElementById('clientsGuestsWrap');
+    if (!wrap) return;
+
+    if (!adminGuestInquiryCache.length) {
+        wrap.innerHTML = crmTableMessage('No guest inquiries yet. Messages sent through the public contact form by visitors without an account land here, together with any client inquiry that has no account attached.');
+        return;
+    }
+
+    const term = guestSearchTerm;
+    const rows = term
+        ? adminGuestInquiryCache.filter(function (row) {
+            return [row.name, row.email, row.phone, row.interest, row.message]
+                .join(' ').toLowerCase().indexOf(term) !== -1;
+        })
+        : adminGuestInquiryCache;
+
+    if (!rows.length) {
+        wrap.innerHTML = crmTableMessage('No guest inquiry matches "' + escapeAdminHtml(term) + '".');
+        return;
+    }
+
+    wrap.innerHTML = `
+        <table class="admin-table">
+            <thead>
+                <tr>
+                    <th>Guest</th>
+                    <th>Email</th>
+                    <th>Phone</th>
+                    <th>Interest</th>
+                    <th>Date</th>
+                    <th>Status</th>
+                </tr>
+            </thead>
+            <tbody>
+                ${rows.map(function (row) {
+                    const message = row.message
+                        ? `<span class="cell-message">${escapeAdminHtml(row.message)}</span>`
+                        : '<span class="cell-muted">No message</span>';
+                    const knownId = adminClientEmailMap[String(row.email || '').trim().toLowerCase()];
+                    const registeredNote = knownId
+                        ? `<span class="client-table-note">Already registered as ${escapeAdminHtml(knownId)}</span>`
+                        : '';
+                    return `
+                    <tr>
+                        <td>
+                            <span class="cell-title">${escapeAdminHtml(row.name || 'Guest visitor')}</span>
+                            ${registeredNote}
+                            ${message}
+                        </td>
+                        <td class="cell-muted">${escapeAdminHtml(row.email || 'No email')}</td>
+                        <td class="cell-muted">${escapeAdminHtml(row.phone || 'Not provided')}</td>
+                        <td class="cell-muted">${escapeAdminHtml(row.interest || 'General enquiry')}</td>
+                        <td class="cell-muted">${crmDate(row.created_at)}</td>
+                        <td>${crmInquiryStatusPill(String(row.status || 'pending').toLowerCase())}</td>
+                    </tr>`;
+                }).join('')}
+            </tbody>
+        </table>`;
+}
+
+window.filterRegisteredClients = function () {
+    const input = document.getElementById('clientSearchInput');
+    clientSearchTerm = input ? input.value : '';
+    renderRegisteredClients();
 };
 
-window.closeClientProfile = function () {
-    const modal = document.getElementById('clientProfileModal');
-    if (modal) modal.style.display = 'none';
+window.filterGuestInquiries = function () {
+    const input = document.getElementById('guestSearchInput');
+    guestSearchTerm = (input ? input.value : '').trim().toLowerCase();
+    renderGuestInquiries();
 };
+
+window.switchClientAdminView = function (view) {
+    clientAdminView = view === 'guests' ? 'guests' : 'registered';
+
+    const registered = document.getElementById('clientsRegisteredSection');
+    const guests = document.getElementById('clientsGuestsSection');
+    if (registered) registered.style.display = clientAdminView === 'registered' ? 'block' : 'none';
+    if (guests) guests.style.display = clientAdminView === 'guests' ? 'block' : 'none';
+
+    const regBtn = document.getElementById('btnClientsRegistered');
+    const guestBtn = document.getElementById('btnClientsGuests');
+    if (regBtn) {
+        regBtn.classList.toggle('active', clientAdminView === 'registered');
+        regBtn.setAttribute('aria-pressed', clientAdminView === 'registered' ? 'true' : 'false');
+    }
+    if (guestBtn) {
+        guestBtn.classList.toggle('active', clientAdminView === 'guests');
+        guestBtn.setAttribute('aria-pressed', clientAdminView === 'guests' ? 'true' : 'false');
+    }
+};
+
+/* ---------- Client Detail page (admin -> Clients -> name) ---------- */
+
+function clientDetailSetText(id, value) {
+    const el = document.getElementById(id);
+    if (el) el.textContent = value;
+}
+
+function clientDetailValue(value) {
+    const text = String(value === null || value === undefined ? '' : value).trim();
+    return text
+        ? escapeAdminHtml(text)
+        : '<span class="cell-muted">Not provided</span>';
+}
+
+window.openClientDetail = async function (id) {
+    if (!id) return;
+    currentClientDetailId = id;
+    clientDetailSetText('clientDetailHeroName', 'Loading client...');
+    if (typeof openPageModal === 'function') openPageModal('clientDetailPage');
+    await loadClientDetail(id);
+};
+
+window.closeClientDetail = function () {
+    if (typeof closePageModal === 'function') closePageModal('clientDetailPage');
+    if (typeof openPageModal === 'function') openPageModal('adminPage');
+    if (typeof window.switchTab === 'function') window.switchTab('clients');
+};
+
+window.refreshClientDetail = function () {
+    if (currentClientDetailId) loadClientDetail(currentClientDetailId);
+};
+
+async function loadClientDetail(id) {
+    const tbody = document.getElementById('clientDetailTableBody');
+    if (!tbody) return;
+
+    const { data, error } = await window.supabaseClient
+        .from('profiles')
+        .select('*')
+        .eq('id', id)
+        .maybeSingle();
+
+    if (error || !data) {
+        tbody.innerHTML = `<tr><td class="client-detail-label">Error</td><td class="admin-table-error">${
+            escapeAdminHtml(error ? (error.message || 'Could not read this client.') : 'This client record no longer exists.')
+        }</td></tr>`;
+        return;
+    }
+
+    // Registry id: stored on the row when the migration has run, otherwise
+    // derived from the registration order of the list already in memory.
+    const regIds = clientRegIdMap(adminClientsCache.length ? adminClientsCache : [data]);
+    const regId = regIds[data.id] || data.client_reg_id || 'NN-CL-000';
+
+    // Header
+    clientDetailSetText('clientDetailHeroName', data.name || 'Client');
+    clientDetailSetText('clientDetailName', data.name || 'Client');
+    clientDetailSetText('clientDetailEmail', data.email || 'No email on file');
+
+    const avatar = document.getElementById('clientDetailAvatar');
+    if (avatar && typeof clientInitials === 'function') {
+        avatar.textContent = clientInitials(data.name, data.email);
+    }
+
+    const regChip = document.getElementById('clientDetailRegId');
+    if (regChip) {
+        const chip = regChip.querySelector('span') || regChip;
+        chip.textContent = regId;
+    }
+
+    const sinceChip = document.getElementById('clientDetailSince');
+    if (sinceChip) {
+        const chip = sinceChip.querySelector('span') || sinceChip;
+        chip.textContent = data.created_at ? 'Registered ' + crmDate(data.created_at) : 'Registration date unknown';
+    }
+
+    const statusPill = document.getElementById('clientDetailStatus');
+    if (statusPill) {
+        const status = String(data.status || 'approved').toLowerCase();
+        const isActive = status !== 'deactivated' && status !== 'blocked' && status !== 'inactive';
+        statusPill.className = 'admin-status-pill ' + (isActive ? 'on' : 'off');
+        statusPill.innerHTML = '<i class="fas ' + (isActive ? 'fa-check' : 'fa-eye-slash') + '"></i> '
+            + escapeAdminHtml(status.charAt(0).toUpperCase() + status.slice(1));
+    }
+
+    // Complete form data, in the same order the client sees it
+    const rows = [
+        ['Client REG ID', regId],
+        ['Full Name', data.name],
+        ['Email Address', data.email],
+        ['Phone Number', data.phone],
+        ['City', data.city],
+        ['Business Name', data.business],
+        ['Business Type', data.biz_type],
+        ['Account Role', data.role],
+        ['Account Status', data.status],
+        ['Registered On', data.created_at ? crmDate(data.created_at) : '']
+    ];
+
+    tbody.innerHTML = rows.map(function (row) {
+        return `<tr><td class="client-detail-label">${escapeAdminHtml(row[0])}</td><td>${clientDetailValue(row[1])}</td></tr>`;
+    }).join('');
+
+    loadClientDetailDeals(id);
+}
+
+// The inquiries ("deals") this client raised, newest first.
+async function loadClientDetailDeals(id) {
+    const deals = document.getElementById('clientDetailDeals');
+    if (!deals) return;
+
+    deals.innerHTML = '<p class="admin-table-empty">Loading inquiries...</p>';
+
+    const { data: inquiries, error } = await window.supabaseClient
+        .from('inquiries')
+        .select('id, service_id, message, status, created_at')
+        .eq('user_id', id)
+        .order('created_at', { ascending: false });
+
+    if (error) {
+        deals.innerHTML = `<p class="admin-table-empty admin-table-error">${escapeAdminHtml(error.message || 'Could not load inquiries.')}</p>`;
+        return;
+    }
+    if (!inquiries || !inquiries.length) {
+        deals.innerHTML = '<p class="admin-table-empty">This client has not sent an inquiry yet.</p>';
+        return;
+    }
+
+    const serviceIds = [...new Set(inquiries.map(function (row) { return row.service_id; }).filter(Boolean))];
+    const serviceById = {};
+    if (serviceIds.length) {
+        const { data: services } = await window.supabaseClient
+            .from('services').select('id, name').in('id', serviceIds);
+        (services || []).forEach(function (service) { serviceById[service.id] = service; });
+    }
+
+    deals.innerHTML = inquiries.map(function (row) {
+        const service = row.service_id ? serviceById[row.service_id] : null;
+        const serviceName = service ? service.name : (row.service_id ? 'Deleted service' : 'No service selected');
+        return `
+            <div class="client-inquiry-card">
+                <div class="inquiry-top">
+                    <span class="inquiry-service">${escapeAdminHtml(serviceName)}</span>
+                    <span class="inquiry-date">${crmDate(row.created_at)}</span>
+                    ${crmInquiryStatusPill(String(row.status || 'pending').toLowerCase())}
+                </div>
+                <p class="inquiry-message">${escapeAdminHtml(row.message || '')}</p>
+            </div>`;
+    }).join('');
+}
+
+// "View Chat History": jump to the Live Chats tab with this client selected.
+window.openClientChatFromDetail = async function () {
+    const id = currentClientDetailId;
+    if (!id) return;
+
+    if (typeof closePageModal === 'function') closePageModal('clientDetailPage');
+    if (typeof openPageModal === 'function') openPageModal('adminPage');
+    if (typeof window.switchTab === 'function') window.switchTab('livechats');
+
+    if (typeof window.loadAdminLiveChats !== 'function' || typeof window.openAdminLiveChat !== 'function') {
+        alert('The live chat module did not load on this page. Reload the page and try again.');
+        return;
+    }
+    await window.loadAdminLiveChats();
+    await window.openAdminLiveChat(id);
+};
+
+/* ---------- live sync with the client dashboard ---------- */
+
+// Re-reads the open detail page when the client saves a change. The database is
+// already updated at that point; this only avoids waiting for a manual refresh.
+function refreshClientDetailIfOpen(id) {
+    const page = document.getElementById('clientDetailPage');
+    if (!page || page.style.display !== 'block') return;
+    if (!currentClientDetailId) return;
+    if (id && id !== currentClientDetailId) return;
+
+    loadClientDetail(currentClientDetailId);
+    if (typeof loadClients === 'function') loadClients();
+
+    const note = document.getElementById('clientDetailSyncNote');
+    if (note) {
+        note.classList.remove('is-stale');
+        const label = note.querySelector('span') || note;
+        label.textContent = 'Updated ' + new Date().toLocaleTimeString() + ' - synced with the client dashboard.';
+    }
+}
+
+// Same tab (custom event) and other tabs (`storage`) both funnel into one
+// refresh, so the Client Detail page never shows a stale copy of the row.
+document.addEventListener('nexify:clientprofile', function (event) {
+    const id = event && event.detail ? event.detail.id : null;
+    refreshClientDetailIfOpen(id);
+});
+
+window.addEventListener('storage', function (event) {
+    if (!event || !event.key || event.key.indexOf('nexify_client_profile:') !== 0) return;
+    refreshClientDetailIfOpen(event.key.slice('nexify_client_profile:'.length));
+});
 
 async function loadApplications() {
     const list = document.getElementById('applicationsList');

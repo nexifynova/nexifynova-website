@@ -1508,3 +1508,504 @@
     .admin-ticker { border-radius: 14px; font-size: 0.72rem; }
 }
 
+
+/* ============================================================
+   CLIENT DASHBOARD (user side) + CLIENT MANAGEMENT (admin side)
+   ------------------------------------------------------------
+   The profile page used to be one long raw form with an
+   unrelated "Connect to Company" box on top, and the admin
+   "Clients" tab was an unlabelled list. Both screens now share
+   one visual language:
+
+     .client-dash-*        user dashboard head + sub-navigation
+     .client-dash-panel    card that wraps one dashboard tab
+     .client-form-grid     two-column, labelled profile form
+     .client-mgmt-*        admin client table toolbar
+     .client-detail-*      admin Client Detail page header
+
+   Every colour is a css/themes.css token, so the Modern /
+   Classic / Vibrant skins restyle this block for free.
+   ============================================================ */
+
+/* ---------- USER DASHBOARD: identity header ---------- */
+.client-dash-head {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    flex-wrap: wrap;
+    padding: 22px 24px;
+    margin-bottom: 22px;
+    background: var(--bg-card);
+    border: 1px solid var(--border-subtle);
+    border-left: 3px solid var(--accent);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-card);
+    transition: background 0.4s ease, border-color 0.4s ease;
+}
+.client-dash-avatar {
+    width: 58px;
+    height: 58px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    background: var(--accent-tint);
+    border: 1px solid var(--accent-tint-border);
+    color: var(--accent);
+    font-size: 1.15rem;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+}
+.client-dash-identity {
+    flex: 1 1 200px;
+    min-width: 0;
+}
+.client-dash-identity strong {
+    display: block;
+    font-size: 1.15rem;
+    font-weight: 800;
+    letter-spacing: -0.01em;
+    color: var(--text-primary);
+    transition: color 0.4s ease;
+}
+.client-dash-identity span {
+    display: block;
+    margin-top: 3px;
+    font-size: 0.88rem;
+    color: var(--text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.client-dash-meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+.client-reg-id,
+.client-since {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-secondary);
+    font-size: 0.74rem;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    white-space: nowrap;
+    transition: background 0.4s ease, color 0.4s ease, border-color 0.4s ease;
+}
+.client-reg-id {
+    color: var(--accent);
+    background: var(--accent-tint);
+    border-color: var(--accent-tint-border);
+    font-family: 'JetBrains Mono', 'SFMono-Regular', Consolas, monospace;
+}
+.client-reg-id i,
+.client-since i { font-size: 0.72rem; }
+
+/* ---------- USER DASHBOARD: sub-navigation ---------- */
+.client-dash-nav {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    padding: 6px;
+    margin-bottom: 22px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    transition: background 0.4s ease, border-color 0.4s ease;
+}
+.client-dash-nav button {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    padding: 11px 18px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm);
+    background: none;
+    color: var(--text-muted);
+    font-family: var(--font-family);
+    font-size: 0.88rem;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background var(--transition), color var(--transition), border-color var(--transition), box-shadow var(--transition);
+}
+.client-dash-nav button i { font-size: 0.85rem; }
+.client-dash-nav button:hover {
+    color: var(--text-primary);
+    background: var(--bg-card);
+}
+.client-dash-nav button.active {
+    color: var(--accent);
+    background: var(--bg-card);
+    border-color: var(--accent-tint-border);
+    box-shadow: var(--shadow-card);
+}
+.client-dash-nav button:focus-visible {
+    outline: none;
+    box-shadow: var(--accent-ring);
+}
+
+/* ---------- USER DASHBOARD: panels ---------- */
+.client-dash-panel {
+    padding: 26px 26px 24px;
+    margin-bottom: 22px;
+    background: var(--bg-card);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-card);
+    transition: background 0.4s ease, border-color 0.4s ease;
+}
+.client-dash-panel-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    padding-bottom: 18px;
+    margin-bottom: 22px;
+    border-bottom: 1px solid var(--border-subtle);
+}
+.client-dash-panel-head h2 {
+    font-size: 1.2rem;
+    font-weight: 800;
+    letter-spacing: -0.01em;
+    color: var(--text-primary);
+}
+.client-dash-panel-head p {
+    margin-top: 6px;
+    font-size: 0.86rem;
+    line-height: 1.6;
+    color: var(--text-muted);
+    max-width: 520px;
+}
+.client-dash-section-title {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    margin: 0 0 18px;
+    font-size: 0.72rem;
+    font-weight: 800;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+}
+.client-dash-section-title i { color: var(--accent); font-size: 0.8rem; }
+.client-dash-section-title + .client-form-grid { margin-bottom: 26px; }
+
+/* Two-column profile form. .form-group already styles the inputs. */
+.client-form-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px 20px;
+}
+.client-form-grid .span-2 { grid-column: 1 / -1; }
+.client-form-grid .form-group { margin-bottom: 16px; }
+.client-dash-note {
+    display: block;
+    margin-top: 6px;
+    font-size: 0.74rem;
+    line-height: 1.5;
+    color: var(--text-muted);
+}
+.client-form-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding-top: 20px;
+    border-top: 1px solid var(--border-subtle);
+}
+.client-form-actions .btn { padding: 11px 22px; }
+.client-form-actions .btn[disabled] {
+    opacity: 0.55;
+    cursor: not-allowed;
+    transform: none;
+    box-shadow: none;
+}
+
+/* Inline save/error banner under the profile form. */
+.client-dash-alert {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 18px;
+    padding: 13px 16px;
+    border-radius: var(--radius-sm);
+    font-size: 0.87rem;
+    font-weight: 600;
+    background: var(--success-bg);
+    border: 1px solid var(--success-border);
+    color: var(--success);
+}
+.client-dash-alert.is-error {
+    background: var(--danger-bg);
+    border-color: var(--danger-border);
+    color: var(--danger);
+}
+.client-dash-alert i { font-size: 0.95rem; }
+
+/* Small statistics strip (Inquiries / Deals tab). */
+.client-stat-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 14px;
+    margin-bottom: 24px;
+}
+.client-stat-card {
+    padding: 16px 18px;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    transition: background 0.4s ease, border-color 0.4s ease;
+}
+.client-stat-value {
+    display: block;
+    font-size: 1.5rem;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    color: var(--text-primary);
+    transition: color 0.4s ease;
+}
+.client-stat-label {
+    display: block;
+    margin-top: 2px;
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+}
+.client-deal-group-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 12px;
+    font-size: 0.85rem;
+    font-weight: 800;
+    color: var(--text-primary);
+}
+.client-deal-group-title:not(:first-child) { margin-top: 22px; }
+.client-deal-group-title i { color: var(--accent); }
+.client-dash-footnote {
+    margin: 22px 0 0;
+    font-size: 0.84rem;
+    color: var(--text-muted);
+}
+.client-inline-link {
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--accent);
+    font-family: inherit;
+    font-size: inherit;
+    font-weight: 700;
+    cursor: pointer;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+.client-inline-link:hover { color: var(--accent-hover); }
+
+/* Placeholder / empty state (Messages tab, empty deal lists). */
+.client-empty-state {
+    padding: 36px 22px;
+    text-align: center;
+    border: 1px dashed var(--border-medium);
+    border-radius: var(--radius-md);
+    background: var(--bg-secondary);
+    transition: background 0.4s ease, border-color 0.4s ease;
+}
+.client-empty-state > i {
+    font-size: 1.9rem;
+    color: var(--accent);
+    opacity: 0.85;
+}
+.client-empty-state h3 {
+    margin: 14px 0 8px;
+    font-size: 1.05rem;
+    font-weight: 800;
+    color: var(--text-primary);
+}
+.client-empty-state p {
+    max-width: 460px;
+    margin: 0 auto 20px;
+    font-size: 0.88rem;
+    line-height: 1.7;
+    color: var(--text-secondary);
+}
+
+/* ---------- ADMIN: client management toolbar + tables ---------- */
+.client-mgmt-toolbar {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+    margin-bottom: 15px;
+}
+.client-mgmt-toolbar h3 { margin: 0; font-size: 1.05rem; font-weight: 800; }
+.client-mgmt-tools {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+.client-search-input {
+    min-width: 230px;
+    padding: 9px 14px;
+    background: var(--bg-card);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    color: var(--text-primary);
+    font-family: var(--font-family);
+    font-size: 0.85rem;
+    outline: none;
+    transition: border-color var(--transition), box-shadow var(--transition);
+}
+.client-search-input:focus {
+    border-color: var(--accent);
+    box-shadow: var(--accent-ring);
+}
+/* The client name is the control that opens the detail page, so it has to
+   read like a link but stay a real <button> for keyboard access. */
+.client-name-btn {
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: 0.9rem;
+    font-weight: 700;
+    text-align: left;
+    cursor: pointer;
+    border-bottom: 1px dashed transparent;
+    transition: color var(--transition), border-color var(--transition);
+}
+.client-name-btn:hover {
+    color: var(--accent);
+    border-bottom-color: var(--accent);
+}
+.client-name-btn:focus-visible {
+    outline: none;
+    box-shadow: var(--accent-ring);
+    border-radius: 4px;
+}
+.client-table-note {
+    display: block;
+    margin-top: 3px;
+    font-size: 0.74rem;
+    color: var(--text-muted);
+}
+
+/* ---------- ADMIN: Client Detail page ---------- */
+.client-detail-header {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    flex-wrap: wrap;
+    padding: 24px;
+    margin-bottom: 26px;
+    background: var(--bg-card);
+    border: 1px solid var(--border-subtle);
+    border-left: 3px solid var(--accent);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-card);
+    transition: background 0.4s ease, border-color 0.4s ease;
+}
+.client-detail-avatar {
+    width: 68px;
+    height: 68px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    background: var(--accent-tint);
+    border: 1px solid var(--accent-tint-border);
+    color: var(--accent);
+    font-size: 1.3rem;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+}
+.client-detail-info { flex: 1 1 240px; min-width: 0; }
+.client-detail-info h2 {
+    font-size: 1.3rem;
+    font-weight: 800;
+    letter-spacing: -0.01em;
+    color: var(--text-primary);
+    transition: color 0.4s ease;
+}
+.client-detail-info > p {
+    margin-top: 4px;
+    font-size: 0.9rem;
+    color: var(--text-muted);
+    word-break: break-word;
+}
+.client-detail-badges {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-top: 12px;
+}
+.client-detail-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+.client-detail-actions .btn { padding: 10px 18px; font-size: 0.84rem; }
+.client-detail-table { min-width: 480px; }
+.client-detail-table .client-detail-label {
+    width: 34%;
+    background: var(--bg-subtle);
+    color: var(--text-muted);
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+}
+.client-detail-table tbody td {
+    font-size: 0.9rem;
+    color: var(--text-primary);
+    word-break: break-word;
+}
+.client-detail-sync {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 14px 0 26px;
+    font-size: 0.78rem;
+    color: var(--text-muted);
+}
+.client-detail-sync i { color: var(--accent); }
+.client-detail-sync.is-stale { color: var(--warning); }
+.client-detail-sync.is-stale i { color: var(--warning); }
+
+/* ---------- RESPONSIVE: dashboard + client management ---------- */
+@media (max-width: 820px) {
+    .client-dash-head,
+    .client-detail-header { padding: 18px; }
+    .client-detail-actions { width: 100%; }
+    .client-detail-actions .btn { flex: 1 1 180px; justify-content: center; }
+}
+@media (max-width: 640px) {
+    .client-dash-nav button { flex: 1 1 auto; justify-content: center; padding: 10px 12px; font-size: 0.8rem; }
+    .client-form-grid { grid-template-columns: 1fr; }
+    .client-dash-panel { padding: 20px 16px; }
+    .client-form-actions { justify-content: stretch; }
+    .client-form-actions .btn { flex: 1 1 100%; justify-content: center; }
+    .client-mgmt-toolbar { align-items: stretch; }
+    .client-mgmt-tools { width: 100%; }
+    .client-search-input { flex: 1 1 auto; min-width: 0; }
+    .client-detail-table { min-width: 420px; }
+    .client-detail-table .client-detail-label { width: 42%; }
+}
+

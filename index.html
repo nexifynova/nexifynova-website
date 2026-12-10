@@ -205,22 +205,6 @@
         <img class="lightbox-content" id="lightboxImage" src="" alt="Project Image" />
     </div>
 
-    <div class="client-profile-modal" id="clientProfileModal" onclick="if(event.target===this) closeClientProfile()">
-        <div class="profile-card">
-            <button class="close-profile-btn" onclick="closeClientProfile()">&times;</button>
-            <div class="profile-avatar"><i class="fas fa-user-circle"></i></div>
-            <h3 id="clientProfileName">Muhammad Ali</h3>
-            <p class="profile-email" id="clientProfileEmail">ali@example.com</p>
-            <div id="clientProfileDetails">
-                <div class="profile-detail"><span class="label">Phone</span><span class="value" id="cpPhone">—</span></div>
-                <div class="profile-detail"><span class="label">City</span><span class="value" id="cpCity">—</span></div>
-                <div class="profile-detail"><span class="label">Business</span><span class="value" id="cpBusiness">—</span></div>
-                <div class="profile-detail"><span class="label">Business Type</span><span class="value" id="cpBizType">—</span></div>
-                <div class="profile-detail"><span class="label">Registered</span><span class="value" id="cpDate">—</span></div>
-            </div>
-        </div>
-    </div>
-
     <div id="blogArticlePage" class="page-modal">
         <button class="modal-close-btn" onclick="closePageModal('blogArticlePage')">&times;</button>
         <nav class="navbar" style="position:relative;background:var(--bg-secondary);border-bottom:1px solid var(--border-subtle);">
@@ -285,7 +269,7 @@
                                     <li id="registerDropdownItem"><a href="#" onclick="openPageModal('registerPage'); closeUserDropdown(); return false;"><i class="fas fa-user-plus"></i> Register</a></li>
                                     <li class="divider" id="dropdownDivider" style="display:none;"></li>
                                     <li><a href="#" onclick="openEmployeeDashboard(); closeUserDropdown(); return false;" id="employeeDashboardDropdownItem" style="display:none;"><i class="fas fa-chart-line"></i> My Dashboard</a></li>
-                                    <li><a href="#" onclick="openPageModal('profilePage'); closeUserDropdown(); return false;" id="profileDropdownItem" style="display:none;"><i class="fas fa-id-card"></i> Profile</a></li>
+                                    <li><a href="#" onclick="openClientDashboard('profile'); closeUserDropdown(); return false;" id="profileDropdownItem" style="display:none;"><i class="fas fa-id-card"></i> Profile</a></li>
                                     <li><a href="#" onclick="logoutUser(); closeUserDropdown(); return false;" id="logoutDropdownItem" style="display:none;"><i class="fas fa-sign-out-alt"></i> Logout</a></li>
                                 </ul>
                             </div>
@@ -919,6 +903,65 @@
         </div>
     </div>
 
+    <!-- CLIENT DETAIL PAGE (admin → Clients → click a client name) -->
+    <div id="clientDetailPage" class="page-modal" style="z-index: 4000;">
+        <button class="modal-close-btn" onclick="closeClientDetail()">&times;</button>
+        <nav class="navbar" style="position:relative;background:var(--bg-secondary);border-bottom:1px solid var(--border-subtle);">
+            <div class="container">
+                <a href="#" class="logo-wrapper" onclick="closeClientDetail(); return false;">
+                    <img src="https://i.ibb.co/6GdkxBh/Chat-GPT-Image-Sep-1-2026-10-26-24-AM.png" alt="Nexify Nova Logo" class="logo-img" />
+                    <div><div class="brand-name">NEXIFY <span>NOVA</span></div><div class="brand-tagline">Admin Panel</div></div>
+                </a>
+                <ul class="nav-links" style="display:flex; margin-left:auto; border:none; width:auto; padding-top:0;">
+                    <li><a href="#" onclick="closeClientDetail(); return false;"><i class="fas fa-arrow-left"></i> Back to Clients</a></li>
+                </ul>
+            </div>
+        </nav>
+        <div class="modal-page-hero">
+            <img src="https://images.pexels.com/photos/3182816/pexels-photo-3182816.jpeg?auto=compress&cs=tinysrgb&w=1260&h=750&dpr=2" alt="Client profile" loading="lazy" decoding="async" />
+            <div class="page-title-overlay"><h1>Client <span>Profile</span></h1><p id="clientDetailHeroName">Client</p></div>
+        </div>
+        <div class="modal-page-content" style="max-width: 900px;">
+            <!-- Profile header -->
+            <div class="client-detail-header">
+                <div class="client-detail-avatar" id="clientDetailAvatar" aria-hidden="true">NN</div>
+                <div class="client-detail-info">
+                    <h2 id="clientDetailName">Client</h2>
+                    <p id="clientDetailEmail">&mdash;</p>
+                    <div class="client-detail-badges">
+                        <span class="client-reg-id" id="clientDetailRegId"><i class="fas fa-id-badge"></i> <span>NN-CL-000</span></span>
+                        <span class="client-since" id="clientDetailSince"><i class="fas fa-calendar-day"></i> <span>&mdash;</span></span>
+                        <span class="admin-status-pill on" id="clientDetailStatus"><i class="fas fa-check"></i> Active</span>
+                    </div>
+                </div>
+                <div class="client-detail-actions">
+                    <button type="button" class="btn btn-primary" onclick="openClientChatFromDetail()"><i class="fas fa-comments"></i> View Chat History</button>
+                    <button type="button" class="btn btn-outline" onclick="refreshClientDetail()"><i class="fas fa-rotate"></i> Refresh</button>
+                </div>
+            </div>
+
+            <!-- Complete form data the client submitted -->
+            <h3 class="client-dash-section-title"><i class="fas fa-clipboard-list"></i> Profile details submitted by the client</h3>
+            <div class="admin-table-wrap">
+                <table class="admin-table client-detail-table">
+                    <thead>
+                        <tr><th scope="col">Field</th><th scope="col">Value</th></tr>
+                    </thead>
+                    <tbody id="clientDetailTableBody">
+                        <tr><td class="client-detail-label">Loading</td><td class="cell-muted">Reading the client record&hellip;</td></tr>
+                    </tbody>
+                </table>
+            </div>
+            <div class="client-detail-sync" id="clientDetailSyncNote"><i class="fas fa-arrows-rotate"></i> <span>Synced with the client dashboard — any edit the client saves appears here.</span></div>
+
+            <!-- Deals / inquiries raised by this client -->
+            <h3 class="client-dash-section-title"><i class="fas fa-handshake"></i> Inquiries &amp; deals</h3>
+            <div class="client-order-list" id="clientDetailDeals">
+                <p class="admin-table-empty">Loading inquiries&hellip;</p>
+            </div>
+        </div>
+    </div>
+
     <!-- EMPLOYEE DETAIL PAGE -->
     <div id="employeeDetailPage" class="page-modal" style="z-index: 4000;">
         <button class="modal-close-btn" onclick="closePageModal('employeeDetailPage'); openPageModal('adminPage');">&times;</button>
@@ -1188,8 +1231,40 @@
                 <div id="inquiryList"></div>
             </div>
 
-            <!-- CLIENTS TAB -->
-            <div id="clientsTab" style="display:none;"><div id="clientsList"></div></div>
+            <!-- CLIENTS TAB (registered users vs. guest inquiries) -->
+            <div id="clientsTab" style="display:none;">
+                <div class="admin-project-form" style="border-style:solid;">
+                    <h3>👤 Client Management</h3>
+                    <p style="font-size:0.85rem; color:var(--text-muted); margin-bottom:0;">Two separate registers: <strong>registered accounts</strong> and <strong>guest inquiries</strong> from visitors who never signed up. Click a client's name to open their full profile, the data they submitted and their chat history.</p>
+                    <p style="font-size:0.8rem; color:var(--text-muted); margin:8px 0 0;">Guest rows come from the public <strong>Contact form</strong> (visitors with no account) plus any service inquiry that is not attached to an account.</p>
+                </div>
+                <div class="admin-tabs" style="margin-bottom:18px;">
+                    <button type="button" class="active" id="btnClientsRegistered" aria-pressed="true" onclick="switchClientAdminView('registered')">👥 Registered Users</button>
+                    <button type="button" id="btnClientsGuests" aria-pressed="false" onclick="switchClientAdminView('guests')">📨 Guest Inquiries</button>
+                </div>
+
+                <div id="clientsRegisteredSection">
+                    <div class="client-mgmt-toolbar">
+                        <h3>Registered Users</h3>
+                        <div class="client-mgmt-tools">
+                            <input type="search" id="clientSearchInput" class="client-search-input" placeholder="Search name, email or client ID…" aria-label="Search registered clients" oninput="filterRegisteredClients()" />
+                            <button type="button" class="btn btn-outline btn-sm" onclick="loadClients()"><i class="fas fa-rotate"></i> Refresh</button>
+                        </div>
+                    </div>
+                    <div id="clientsTableWrap" class="admin-table-wrap"></div>
+                </div>
+
+                <div id="clientsGuestsSection" style="display:none;">
+                    <div class="client-mgmt-toolbar">
+                        <h3>Guest Inquiries</h3>
+                        <div class="client-mgmt-tools">
+                            <input type="search" id="guestSearchInput" class="client-search-input" placeholder="Search guest name, email or message…" aria-label="Search guest inquiries" oninput="filterGuestInquiries()" />
+                            <button type="button" class="btn btn-outline btn-sm" onclick="loadClients()"><i class="fas fa-rotate"></i> Refresh</button>
+                        </div>
+                    </div>
+                    <div id="clientsGuestsWrap" class="admin-table-wrap"></div>
+                </div>
+            </div>
             <div id="applicationsTab" style="display:none;"><div id="applicationsList"></div></div>
 
             <!-- SETTINGS TAB -->
@@ -1703,36 +1778,133 @@
                 <a href="#" class="logo-wrapper" onclick="closePageModal('profilePage'); scrollToTop();"><img src="https://i.ibb.co/6GdkxBh/Chat-GPT-Image-Sep-1-2026-10-26-24-AM.png" alt="Nexify Nova Logo" class="logo-img" /><div><div class="brand-name">NEXIFY <span>NOVA</span></div><div class="brand-tagline">Digital Business Solutions</div></div></a>
                 <ul class="nav-links" style="display:flex; margin-left:auto; border:none; width:auto; padding-top:0;">
                     <li id="nav-home"><a href="#" onclick="closePageModal('profilePage'); scrollToTop();"><i class="fas fa-home"></i> Home</a></li>
-                    <li id="nav-profile"><a href="#" onclick="closePageModal('profilePage'); openPageModal('profilePage');"><i class="fas fa-id-card"></i> Profile</a></li>
+                    <li id="nav-services"><a href="#" onclick="closePageModal('profilePage'); openClientServices(); return false;"><i class="fas fa-layer-group"></i> Services &amp; Orders</a></li>
                 </ul>
             </div>
         </nav>
         <div class="modal-page-hero">
-            <img src="https://images.pexels.com/photos/3184291/pexels-photo-3184291.jpeg?auto=compress&cs=tinysrgb&w=1260&h=750&dpr=2" alt="Profile" loading="lazy" decoding="async" />
-            <div class="page-title-overlay"><h1>My <span>Profile</span></h1><p>Manage your personal information</p></div>
+            <img src="https://images.pexels.com/photos/3184291/pexels-photo-3184291.jpeg?auto=compress&cs=tinysrgb&w=1260&h=750&dpr=2" alt="Client dashboard" loading="lazy" decoding="async" />
+            <div class="page-title-overlay"><h1>Client <span>Dashboard</span></h1><p>Your profile, your deals and your messages in one place</p></div>
         </div>
-        <div class="modal-page-content" style="max-width: 700px;">
-            <div class="content-text">
-                <div class="client-cta">
-                    <div>
-                        <h3><i class="fas fa-handshake"></i> Connect to Company</h3>
-                        <p>Browse our services and place your order in a few clicks. Your inquiry goes straight to the admin team, who will contact you to confirm the details.</p>
-                    </div>
-                    <button type="button" class="btn btn-primary" onclick="openClientServices()"><i class="fas fa-shopping-cart"></i> Connect to Company / Place Order</button>
+        <div class="modal-page-content" style="max-width: 900px;">
+            <!-- Identity header: who is signed in + their client registry id -->
+            <div class="client-dash-head">
+                <div class="client-dash-avatar" id="clientDashInitials" aria-hidden="true">NN</div>
+                <div class="client-dash-identity">
+                    <strong id="clientDashName">Client</strong>
+                    <span id="clientDashEmail">&mdash;</span>
                 </div>
-                <div class="profile-pic"><i class="fas fa-user-circle"></i></div>
-                <form id="profileForm">
-                    <div class="form-group"><label for="profileName">Full Name *</label><input type="text" id="profileName" required placeholder="Muhammad Ali" /></div>
-                    <div class="form-group"><label for="profileEmail">Email Address *</label><input type="email" id="profileEmail" required placeholder="ali@example.com" /></div>
-                    <div class="form-group"><label for="profilePhone">Phone Number</label><input type="tel" id="profilePhone" placeholder="+44 7123 456789" /></div>
-                    <div class="form-group"><label for="profileCity">City</label><input type="text" id="profileCity" placeholder="e.g. London" /></div>
-                    <div class="form-group"><label for="profileBusiness">Business Name</label><input type="text" id="profileBusiness" placeholder="Your company name" /></div>
-                    <div class="form-group"><label for="profileBizType">Business Type</label><input type="text" id="profileBizType" placeholder="e.g. Retail, ERP, E-Commerce" /></div>
-                    <button type="submit" class="btn btn-primary" style="width:100%;justify-content:center;">Update Profile</button>
-                </form>
-                <div id="profileSuccess" style="display:none;margin-top:16px;padding:16px;background:var(--success-bg);border-radius:var(--radius-sm);color:var(--success);"><i class="fas fa-check-circle"></i> Profile updated successfully!</div>
+                <div class="client-dash-meta">
+                    <span class="client-reg-id" id="clientDashRegId" style="display:none;"><i class="fas fa-id-badge"></i> <span>NN-CL-000</span></span>
+                    <span class="client-since" id="clientDashSince"><i class="fas fa-calendar-day"></i> <span>Member</span></span>
+                </div>
             </div>
+
+            <!-- Dashboard sub-navigation -->
+            <div class="client-dash-nav" role="tablist" aria-label="Client dashboard sections">
+                <button type="button" class="active" id="clientDashTabProfile" role="tab" aria-selected="true" aria-controls="clientDashboardProfile" onclick="switchClientDashboard('profile')"><i class="fas fa-user-pen"></i> My Profile</button>
+                <button type="button" id="clientDashTabDeals" role="tab" aria-selected="false" aria-controls="clientDashboardDeals" onclick="switchClientDashboard('deals')"><i class="fas fa-handshake"></i> My Inquiries / Deals</button>
+                <button type="button" id="clientDashTabMessages" role="tab" aria-selected="false" aria-controls="clientDashboardMessages" onclick="switchClientDashboard('messages')"><i class="fas fa-comments"></i> Messages</button>
+            </div>
+
+            <!-- TAB 1: MY PROFILE -->
+            <section id="clientDashboardProfile" class="client-dash-panel" role="tabpanel" aria-labelledby="clientDashTabProfile">
+                <div class="client-dash-panel-head">
+                    <div>
+                        <h2>Personal &amp; Business Details</h2>
+                        <p>Keep these details current &mdash; the Nexify Nova team uses them for quotes, invoices and project delivery.</p>
+                    </div>
+                </div>
+                <form id="profileForm">
+                    <h3 class="client-dash-section-title"><i class="fas fa-user"></i> Personal details</h3>
+                    <div class="client-form-grid">
+                        <div class="form-group">
+                            <label for="profileName">Full Name *</label>
+                            <input type="text" id="profileName" required placeholder="Muhammad Ali" autocomplete="name" />
+                        </div>
+                        <div class="form-group">
+                            <label for="profileEmail">Contact Email *</label>
+                            <input type="email" id="profileEmail" required placeholder="ali@example.com" autocomplete="email" />
+                            <small class="client-dash-note">Shown on invoices and used for admin replies. Your sign-in email does not change.</small>
+                        </div>
+                        <div class="form-group">
+                            <label for="profilePhone">Phone Number</label>
+                            <input type="tel" id="profilePhone" placeholder="+44 7123 456789" autocomplete="tel" />
+                        </div>
+                        <div class="form-group">
+                            <label for="profileCity">City</label>
+                            <input type="text" id="profileCity" placeholder="e.g. London" autocomplete="address-level2" />
+                        </div>
+                    </div>
+
+                    <h3 class="client-dash-section-title"><i class="fas fa-building"></i> Business details</h3>
+                    <div class="client-form-grid">
+                        <div class="form-group">
+                            <label for="profileBusiness">Business Name</label>
+                            <input type="text" id="profileBusiness" placeholder="Your company name" autocomplete="organization" />
+                        </div>
+                        <div class="form-group">
+                            <label for="profileBizType">Business Type</label>
+                            <input type="text" id="profileBizType" placeholder="e.g. Retail, ERP, E-Commerce" />
+                        </div>
+                    </div>
+
+                    <div class="client-form-actions">
+                        <button type="button" class="btn btn-outline" onclick="loadProfile()"><i class="fas fa-undo"></i> Reset</button>
+                        <button type="submit" class="btn btn-primary" id="profileSaveBtn"><i class="fas fa-floppy-disk"></i> Save Changes</button>
+                    </div>
+                </form>
+                <div class="client-dash-alert" id="profileSuccess" role="status" aria-live="polite" style="display:none;">
+                    <i class="fas fa-circle-check"></i> <span id="profileSuccessText">Profile updated successfully.</span>
+                </div>
+            </section>
+
+            <!-- TAB 2: MY INQUIRIES / DEALS -->
+            <section id="clientDashboardDeals" class="client-dash-panel" role="tabpanel" aria-labelledby="clientDashTabDeals" style="display:none;">
+                <div class="client-dash-panel-head">
+                    <div>
+                        <h2>My Inquiries &amp; Deals</h2>
+                        <p>Every service you asked about, plus the projects the team has already confirmed with you.</p>
+                    </div>
+                    <button type="button" class="btn btn-outline btn-sm" onclick="loadClientDashboardDeals()"><i class="fas fa-rotate"></i> Refresh</button>
+                </div>
+                <div class="client-stat-grid">
+                    <div class="client-stat-card">
+                        <span class="client-stat-value" id="clientDashStatInquiries">0</span>
+                        <span class="client-stat-label">Inquiries sent</span>
+                    </div>
+                    <div class="client-stat-card">
+                        <span class="client-stat-value" id="clientDashStatOpen">0</span>
+                        <span class="client-stat-label">Open deals</span>
+                    </div>
+                    <div class="client-stat-card">
+                        <span class="client-stat-value" id="clientDashStatOrders">0</span>
+                        <span class="client-stat-label">Confirmed orders</span>
+                    </div>
+                </div>
+                <div class="client-order-list" id="clientDashDealsList">
+                    <p class="admin-table-empty">Loading your deals&hellip;</p>
+                </div>
+                <p class="client-dash-footnote">Need a new project? <button type="button" class="client-inline-link" onclick="closePageModal('profilePage'); openClientServices(); return false;">Browse services &amp; place an order</button>.</p>
+            </section>
+
+            <!-- TAB 3: MESSAGES (placeholder for the live chat thread) -->
+            <section id="clientDashboardMessages" class="client-dash-panel" role="tabpanel" aria-labelledby="clientDashTabMessages" style="display:none;">
+                <div class="client-dash-panel-head">
+                    <div>
+                        <h2>Messages</h2>
+                        <p>Direct conversation with the Nexify Nova team, including file sharing for briefs and mockups.</p>
+                    </div>
+                </div>
+                <div class="client-empty-state">
+                    <i class="fas fa-comments"></i>
+                    <h3>Your conversations will appear here</h3>
+                    <p>Open any service and press <strong>Chat With Us</strong> to start a real-time conversation about your project. Attach briefs, screenshots or invoices up to 10&nbsp;MB &mdash; the admin team replies in the same thread.</p>
+                    <button type="button" class="btn btn-primary" onclick="closePageModal('profilePage'); openClientServices(); return false;"><i class="fas fa-paper-plane"></i> Go to Services &amp; Chat</button>
+                </div>
+            </section>
         </div>
+
     </div>
 
     <!-- CLIENT SERVICES / PLACE ORDER PAGE (CRM phase 2) -->
@@ -1743,7 +1915,7 @@
                 <a href="#" class="logo-wrapper" onclick="closePageModal('clientServicesPage'); scrollToTop();"><img src="https://i.ibb.co/6GdkxBh/Chat-GPT-Image-Sep-1-2026-10-26-24-AM.png" alt="Nexify Nova Logo" class="logo-img" /><div><div class="brand-name">NEXIFY <span>NOVA</span></div><div class="brand-tagline">Digital Business Solutions</div></div></a>
                 <ul class="nav-links" style="display:flex; margin-left:auto; border:none; width:auto; padding-top:0;">
                     <li id="nav-home"><a href="#" onclick="closePageModal('clientServicesPage'); scrollToTop();"><i class="fas fa-home"></i> Home</a></li>
-                    <li id="nav-profile"><a href="#" onclick="closePageModal('clientServicesPage'); openPageModal('profilePage');"><i class="fas fa-id-card"></i> My Profile</a></li>
+                    <li id="nav-profile"><a href="#" onclick="closePageModal('clientServicesPage'); openClientDashboard('profile'); return false;"><i class="fas fa-id-card"></i> My Dashboard</a></li>
                 </ul>
             </div>
         </nav>
@@ -1752,6 +1924,15 @@
             <div class="page-title-overlay"><h1>Our <span>Services</span></h1><p>Pick what fits your business and place your order</p></div>
         </div>
         <div class="modal-page-content" style="max-width: 1000px;">
+            <!-- "Connect to Company" now lives here: the client dashboard is
+                 profile-only, so the order flow starts from the service list. -->
+            <div class="client-cta">
+                <div>
+                    <h3><i class="fas fa-handshake"></i> Connect to Company</h3>
+                    <p>Pick the service that fits your business and press <strong>Inquire / Order Now</strong>. Your request goes straight to the admin team, who reply with a quote and confirm the details with you.</p>
+                </div>
+                <button type="button" class="btn btn-primary" onclick="closePageModal('clientServicesPage'); openClientDashboard('profile'); return false;"><i class="fas fa-id-card"></i> My Dashboard</button>
+            </div>
             <div class="client-services-head">
                 <div>
                     <h2>Available <span>Services</span></h2>
