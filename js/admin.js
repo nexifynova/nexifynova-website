@@ -1,5 +1,5 @@
 // ============================================================
-// NEXIFY NOVA — ADMIN PANEL (FULL & FIXED)
+// NEXIFY NOVA â€” ADMIN PANEL (FULL & FIXED)
 // ============================================================
 
 // Admin panel is reachable from:
@@ -79,7 +79,7 @@ function notifyAdminDbUnreachable(detail) {
         ? window.describeSupabaseFailure(null)
         : 'The admin panel could not reach the database.';
     console.error('Admin database unreachable:', detail || message);
-    alert('❌ The admin panel could not reach the database.\n\n'
+    alert('âŒ The admin panel could not reach the database.\n\n'
         + message
         + '\n\nThis is not a wrong password and not a missing permission. Look for '
         + '"Cross-Origin Request Blocked" in the browser console, and check the '
@@ -501,7 +501,7 @@ async function loadAdminBlogs() {
         <div class="admin-item">
             <div class="item-content">
                 <strong>${b.title}</strong>
-                <small>${b.category || 'Uncategorized'} • ${b.date || ''}</small>
+                <small>${b.category || 'Uncategorized'} â€¢ ${b.date || ''}</small>
             </div>
             <div class="item-actions">
                 <button class="icon-btn edit-btn" onclick="editBlogPost(${b.id})" title="Edit"><i class="fas fa-edit"></i></button>
@@ -527,11 +527,11 @@ window.saveBlogPost = async function () {
         if (editId) {
             const { error } = await window.supabaseClient.from('blogs').update(payload).eq('id', editId);
             if (error) throw error;
-            alert('✅ Blog post updated!');
+            alert('âœ… Blog post updated!');
         } else {
             const { error } = await window.supabaseClient.from('blogs').insert([payload]);
             if (error) throw error;
-            alert('✅ Blog post published!');
+            alert('âœ… Blog post published!');
         }
         resetBlogForm();
         loadAdminBlogs();
@@ -578,7 +578,7 @@ window.deleteBlogPost = async function (id) {
     if (!confirm('Delete this blog post?')) return;
     const { error } = await window.supabaseClient.from('blogs').delete().eq('id', id);
     if (error) { alert('Error: ' + error.message); return; }
-    alert('✅ Deleted.');
+    alert('âœ… Deleted.');
     loadAdminBlogs(); window.loadBlogsFromSupabase(); window.updateDashboardStats();
 };
 
@@ -645,11 +645,11 @@ window.saveProject = async function () {
         if (editId) {
             const { error } = await window.supabaseClient.from('projects').update(payload).eq('id', editId);
             if (error) throw error;
-            alert('✅ Project updated!');
+            alert('âœ… Project updated!');
         } else {
             const { error } = await window.supabaseClient.from('projects').insert([payload]);
             if (error) throw error;
-            alert('✅ Project saved!');
+            alert('âœ… Project saved!');
         }
         resetProjectForm();
         loadAdminProjects(); window.loadProjectsFromSupabase(); window.updateDashboardStats();
@@ -694,7 +694,7 @@ window.deleteProject = async function (id) {
     if (!confirm('Delete this project?')) return;
     const { error } = await window.supabaseClient.from('projects').delete().eq('id', id);
     if (error) { alert('Error: ' + error.message); return; }
-    alert('✅ Deleted.');
+    alert('âœ… Deleted.');
     loadAdminProjects(); window.loadProjectsFromSupabase(); window.updateDashboardStats();
 };
 
@@ -709,7 +709,7 @@ async function loadAdminJobs() {
         <div class="admin-item">
             <div class="item-content">
                 <strong>${j.title}</strong>
-                <small>${j.type || ''} • ${j.location || ''} • ${j.is_active ? 'Active' : 'Inactive'}</small>
+                <small>${j.type || ''} â€¢ ${j.location || ''} â€¢ ${j.is_active ? 'Active' : 'Inactive'}</small>
             </div>
             <div class="item-actions">
                 <button class="icon-btn edit-btn" onclick="editJob(${j.id})" title="Edit"><i class="fas fa-edit"></i></button>
@@ -730,11 +730,11 @@ window.saveJob = async function () {
         if (editId) {
             const { error } = await window.supabaseClient.from('job_openings').update(payload).eq('id', editId);
             if (error) throw error;
-            alert('✅ Job updated!');
+            alert('âœ… Job updated!');
         } else {
             const { error } = await window.supabaseClient.from('job_openings').insert([payload]);
             if (error) throw error;
-            alert('✅ Job added!');
+            alert('âœ… Job added!');
         }
         resetJobForm();
         loadAdminJobs();
@@ -760,7 +760,7 @@ window.deleteJob = async function (id) {
     if (!confirm('Delete this job?')) return;
     const { error } = await window.supabaseClient.from('job_openings').delete().eq('id', id);
     if (error) { alert('Error: ' + error.message); return; }
-    alert('✅ Deleted.');
+    alert('âœ… Deleted.');
     loadAdminJobs();
 };
 
@@ -802,12 +802,12 @@ function renderEmployeeRow(emp, status) {
     const empId = empData?.employee_id || 'N/A';
     const spec = empData?.specialization || 'N/A';
 
-    const badge = status === 'active' ? '<span style="color:#2ecc71;font-weight:bold;font-size:0.8rem;">ACTIVE</span>'
-                : status === 'pending' ? '<span style="color:#f39c12;font-weight:bold;font-size:0.8rem;">PENDING</span>'
-                : '<span style="color:#e74c3c;font-weight:bold;font-size:0.8rem;">DEACTIVATED</span>';
+    const badge = status === 'active' ? '<span style="color:var(--success);font-weight:bold;font-size:0.8rem;">ACTIVE</span>'
+                : status === 'pending' ? '<span style="color:var(--warning);font-weight:bold;font-size:0.8rem;">PENDING</span>'
+                : '<span style="color:var(--danger);font-weight:bold;font-size:0.8rem;">DEACTIVATED</span>';
     const approveBtn = status === 'pending' ? `<button class="btn btn-primary" onclick="approveEmployee('${emp.id}')" style="padding:4px 10px; font-size:0.75rem;"><i class="fas fa-check"></i> Approve</button>` : '';
-    const deactivateBtn = status === 'active' ? `<button class="btn btn-outline" onclick="deactivateEmployee('${emp.id}')" style="padding:4px 10px; font-size:0.75rem; color:#e74c3c; border-color:#e74c3c;"><i class="fas fa-ban"></i> Deactivate</button>` : '';
-    const activateBtn = status === 'deactivated' ? `<button class="btn btn-primary" onclick="activateEmployee('${emp.id}')" style="padding:4px 10px; font-size:0.75rem; background:#2ecc71; border-color:#2ecc71;"><i class="fas fa-check"></i> Activate</button>` : '';
+    const deactivateBtn = status === 'active' ? `<button class="btn btn-outline" onclick="deactivateEmployee('${emp.id}')" style="padding:4px 10px; font-size:0.75rem; color:var(--danger); border-color:var(--danger);"><i class="fas fa-ban"></i> Deactivate</button>` : '';
+    const activateBtn = status === 'deactivated' ? `<button class="btn btn-primary" onclick="activateEmployee('${emp.id}')" style="padding:4px 10px; font-size:0.75rem; background:var(--success); border-color:var(--success);"><i class="fas fa-check"></i> Activate</button>` : '';
     
     const ordersBlinkClass = emp.has_pending_order ? 'btn-pulse-green' : '';
     const ordersBtn = `<button class="btn btn-outline ${ordersBlinkClass}" onclick="viewEmployeeOrders('${emp.id}')" style="padding:4px 10px; font-size:0.75rem;"><i class="fas fa-shopping-cart"></i> Orders</button>`;
@@ -828,7 +828,7 @@ function renderEmployeeRow(emp, status) {
                 <button class="btn btn-outline" onclick="viewEmployeeDetails('${emp.id}')" style="padding:4px 10px; font-size:0.75rem;"><i class="fas fa-eye"></i> View</button>
                 ${ordersBtn}
                 ${approveBtn}${deactivateBtn}${activateBtn}
-                <button class="btn btn-outline" onclick="deleteEmployee('${emp.id}')" style="padding:4px 10px; font-size:0.75rem; color:#e74c3c; border-color:#e74c3c;"><i class="fas fa-trash"></i></button>
+                <button class="btn btn-outline" onclick="deleteEmployee('${emp.id}')" style="padding:4px 10px; font-size:0.75rem; color:var(--danger); border-color:var(--danger);"><i class="fas fa-trash"></i></button>
             </div>
         </div>
     `;
@@ -904,7 +904,7 @@ async function loadDetEmpOrders(empId) {
         let acceptedPriceHtml = '';
         if (o.status === 'accepted' || o.status === 'price_set' || o.status === 'completed') {
             const finalPrice = o.admin_final_price || o.employee_offered_price;
-            acceptedPriceHtml = `<div style="margin-top:10px; font-size:1rem; color:#3498db; font-weight:bold;"><i class="fas fa-check-circle"></i> Accepted Price: ${finalPrice} PKR</div>`;
+            acceptedPriceHtml = `<div style="margin-top:10px; font-size:1rem; color:var(--accent); font-weight:bold;"><i class="fas fa-check-circle"></i> Accepted Price: ${finalPrice} PKR</div>`;
         }
 
         return `
@@ -936,7 +936,7 @@ async function loadDetEmpOrders(empId) {
 window.approveEmployee = async function (empId) {
     const { error } = await window.supabaseClient.from('profiles').update({ status: 'active' }).eq('id', empId);
     if (error) { alert('Error: ' + error.message); return; }
-    alert('✅ Employee approved.');
+    alert('âœ… Employee approved.');
     loadActiveEmployees(); loadInactiveEmployees();
 };
 
@@ -944,14 +944,14 @@ window.deactivateEmployee = async function (empId) {
     if (!confirm('Deactivate this employee?')) return;
     const { error } = await window.supabaseClient.from('profiles').update({ status: 'deactivated' }).eq('id', empId);
     if (error) { alert('Error: ' + error.message); return; }
-    alert('✅ Deactivated.');
+    alert('âœ… Deactivated.');
     loadActiveEmployees(); loadInactiveEmployees();
 };
 
 window.activateEmployee = async function (empId) {
     const { error } = await window.supabaseClient.from('profiles').update({ status: 'active' }).eq('id', empId);
     if (error) { alert('Error: ' + error.message); return; }
-    alert('✅ Activated.');
+    alert('âœ… Activated.');
     loadActiveEmployees(); loadInactiveEmployees();
 };
 
@@ -960,7 +960,7 @@ window.deleteEmployee = async function (empId) {
     await window.supabaseClient.from('employees').delete().eq('id', empId);
     const { error } = await window.supabaseClient.from('profiles').delete().eq('id', empId);
     if (error) { alert('Error: ' + error.message); return; }
-    alert('✅ Deleted.');
+    alert('âœ… Deleted.');
     loadActiveEmployees(); loadInactiveEmployees();
 };
 
@@ -993,10 +993,10 @@ window.viewEmployeeOrders = async function (empId) {
 
 function renderAdminOrderCard(o) {
     const statusColors = {
-        pending_review: '#f39c12', price_set: '#3498db', accepted: '#9b59b6',
-        rejected: '#e74c3c', completed: '#2ecc71'
+        pending_review: 'var(--warning)', price_set: 'var(--accent)', accepted: '#7c3aed',
+        rejected: 'var(--danger)', completed: 'var(--success)'
     };
-    const color = statusColors[o.status] || '#888';
+    const color = statusColors[o.status] || 'var(--text-muted)';
 
     const chatBlinkClass = o.admin_chat_unread ? 'btn-pulse-green' : '';
     const chatBtn = `<button class="btn btn-outline ${chatBlinkClass}" onclick="openAdminChat(${o.id})" style="padding:4px 10px; font-size:0.75rem;"><i class="fas fa-comments"></i> Chat</button>`;
@@ -1009,11 +1009,11 @@ function renderAdminOrderCard(o) {
                 <button class="btn btn-primary" onclick="setOrderPrice(${o.id})" style="padding:6px 14px; font-size:0.8rem;"><i class="fas fa-tag"></i> Set Price</button>
             </div>`;
     } else if (o.status === 'accepted') {
-        actions = `<div style="margin-top:12px;"><button class="btn btn-primary" onclick="completeOrder(${o.id})" style="padding:6px 14px; font-size:0.8rem; background:#2ecc71; border-color:#2ecc71;"><i class="fas fa-check-double"></i> Mark Completed</button></div>`;
+        actions = `<div style="margin-top:12px;"><button class="btn btn-primary" onclick="completeOrder(${o.id})" style="padding:6px 14px; font-size:0.8rem; background:var(--success); border-color:var(--success);"><i class="fas fa-check-double"></i> Mark Completed</button></div>`;
     } else if (o.status === 'completed' && o.payment_status === 'paid') {
-        actions = `<div style="margin-top:12px; color:#2ecc71; font-weight:bold;">✅ Payment received & verified.</div>`;
+        actions = `<div style="margin-top:12px; color:var(--success); font-weight:bold;">âœ… Payment received & verified.</div>`;
     } else if (o.status === 'completed' && o.payment_status !== 'paid') {
-        actions = `<div style="margin-top:12px; color:#f39c12;">Waiting for employee to confirm payment.</div>`;
+        actions = `<div style="margin-top:12px; color:var(--warning);">Waiting for employee to confirm payment.</div>`;
     }
 
     return `
@@ -1051,7 +1051,7 @@ window.setOrderPrice = async function (orderId) {
         admin_final_price: price, status: 'price_set', has_new_update: true
     }).eq('id', orderId);
     if (error) { alert('Error: ' + error.message); return; }
-    alert('✅ Price set. Employee will be notified.');
+    alert('âœ… Price set. Employee will be notified.');
     refreshOrdersView();
 };
 
@@ -1061,7 +1061,7 @@ window.completeOrder = async function (orderId) {
         status: 'completed', has_new_update: true
     }).eq('id', orderId);
     if (error) { alert('Error: ' + error.message); return; }
-    alert('✅ Order completed.');
+    alert('âœ… Order completed.');
     refreshOrdersView();
 };
 
@@ -1174,7 +1174,7 @@ async function loadMessages(filterFrom, filterTo) {
         <div class="admin-item">
             <div class="item-content">
                 <strong>${m.name} <small style="color:var(--text-muted);">(${m.email})</small></strong>
-                <small>${m.phone || 'No phone'} • ${m.date || ''}</small>
+                <small>${m.phone || 'No phone'} â€¢ ${m.date || ''}</small>
                 <p style="margin-top:8px; font-size:0.9rem;">${m.message}</p>
             </div>
             <div class="item-actions">
@@ -1224,14 +1224,14 @@ async function loadClients() {
 window.viewClientProfile = async function (id) {
     const { data } = await window.supabaseClient.from('profiles').select('*').eq('id', id).maybeSingle();
     if (!data) { alert('Not found.'); return; }
-    const set = (elId, val) => { const el = document.getElementById(elId); if (el) el.textContent = val || '—'; };
+    const set = (elId, val) => { const el = document.getElementById(elId); if (el) el.textContent = val || 'â€”'; };
     set('clientProfileName', data.name);
     set('clientProfileEmail', data.email);
     set('cpPhone', data.phone);
     set('cpCity', data.city);
     set('cpBusiness', data.business);
     set('cpBizType', data.biz_type);
-    set('cpDate', data.created_at ? new Date(data.created_at).toLocaleDateString() : '—');
+    set('cpDate', data.created_at ? new Date(data.created_at).toLocaleDateString() : 'â€”');
     const modal = document.getElementById('clientProfileModal');
     if (modal) modal.style.display = 'flex';
 };
@@ -1252,7 +1252,7 @@ async function loadApplications() {
         <div class="admin-item">
             <div class="item-content">
                 <strong>${a.name} <small style="color:var(--accent-gold);">(${a.position})</small></strong>
-                <small>${a.email} • ${a.phone || 'No phone'} • ${a.date || ''}</small>
+                <small>${a.email} â€¢ ${a.phone || 'No phone'} â€¢ ${a.date || ''}</small>
             </div>
             <div class="item-actions">
                 <a href="${a.cv_url}" target="_blank" class="btn btn-outline" style="padding:4px 10px; font-size:0.75rem;"><i class="fas fa-download"></i> CV</a>
@@ -1263,7 +1263,7 @@ async function loadApplications() {
 
 // Postgres returns a jsonb column as a real array, but a text column (or an old
 // localStorage snapshot) hands back the JSON *string*. Normalising both shapes
-// here keeps a comparison from failing on formatting alone — a mismatch used to
+// here keeps a comparison from failing on formatting alone â€” a mismatch used to
 // abort the save before the controls were re-rendered, which is what left the
 // "Testimonials" box looking like it had reverted on its own.
 function toIdList(value) {
@@ -1274,7 +1274,7 @@ function toIdList(value) {
         try {
             const parsed = JSON.parse(raw);
             if (Array.isArray(parsed)) return toIdList(parsed);
-        } catch (e) { /* not JSON — fall through to the CSV form */ }
+        } catch (e) { /* not JSON â€” fall through to the CSV form */ }
         return raw.replace(/^[{\[]|[}\]]$/g, '').split(',')
             .map(v => v.replace(/["'\s]/g, ''))
             .filter(Boolean);
@@ -1295,13 +1295,13 @@ function sameList(a, b) {
 }
 
 // ============================================================
-// SITE-SETTINGS CONTROLS — ONE POLARITY, ONE RENDERER
+// SITE-SETTINGS CONTROLS â€” ONE POLARITY, ONE RENDERER
 // ------------------------------------------------------------
 // The panel used to mix two opposite meanings inside the same block: the
 // navbar rows were "tick to HIDE" (`nav_items` held the hidden links) while
 // the section switches were "tick to SHOW" (`hidden_sections` held the hidden
 // sections). Unticking "Testimonials" therefore meant two different things,
-// and the renderer picked one of them — so the box jumped back to its old
+// and the renderer picked one of them â€” so the box jumped back to its old
 // state right after a successful save.
 //
 // Now EVERY control means "tick = show":
@@ -1424,10 +1424,10 @@ function updateSettingsLiveStatus(hiddenSecs, hiddenNavs) {
     if (!el) return;
     const hidden = toIdList(hiddenSecs);
     const navs = toIdList(hiddenNavs);
-    el.textContent = 'Saved in the database — Testimonials section: '
+    el.textContent = 'Saved in the database â€” Testimonials section: '
         + (hidden.indexOf('testimonials') !== -1 ? 'HIDDEN' : 'VISIBLE')
-        + ' • Solutions section: ' + (hidden.indexOf('showcase') !== -1 ? 'HIDDEN' : 'VISIBLE')
-        + ' • navbar buttons hidden: ' + navs.length;
+        + ' â€¢ Solutions section: ' + (hidden.indexOf('showcase') !== -1 ? 'HIDDEN' : 'VISIBLE')
+        + ' â€¢ navbar buttons hidden: ' + navs.length;
     el.style.color = (hidden.length || navs.length) ? 'var(--accent-gold)' : 'var(--text-muted)';
 }
 
@@ -1653,7 +1653,7 @@ window.saveSiteSettings = async function () {
 
         // Only a fresh sign-in can fix an expired / revoked session.
         if (result.needsLogin) {
-            alert('❌ Settings were NOT saved.\n\n' + (result.error || SESSION_EXPIRED_MESSAGE)
+            alert('âŒ Settings were NOT saved.\n\n' + (result.error || SESSION_EXPIRED_MESSAGE)
                 + '\n\nYou will be signed out now - please sign in again and press Save.');
             try { await window.supabaseClient.auth.signOut(); } catch (err) { /* ignore */ }
             if (typeof window.openAdminLogin === 'function') window.openAdminLogin();
@@ -1661,7 +1661,7 @@ window.saveSiteSettings = async function () {
         }
 
         if (result.error) {
-            alert('❌ Settings were NOT saved.\n\n' + result.error);
+            alert('âŒ Settings were NOT saved.\n\n' + result.error);
             return;
         }
 
@@ -1670,7 +1670,7 @@ window.saveSiteSettings = async function () {
         const navsMatch = sameList(saved.nav_items, nav_items);
 
         if (!sectionsMatch || !navsMatch) {
-            alert('❌ The database accepted the request but did not change any row, so nothing was saved.\n\n'
+            alert('âŒ The database accepted the request but did not change any row, so nothing was saved.\n\n'
                 + 'Fix: run supabase/migrations/20261209_site_settings_policies.sql in the Supabase SQL editor '
                 + '(or add SUPABASE_SERVICE_ROLE_KEY to the Vercel project) and save again.');
             return;
@@ -1694,10 +1694,10 @@ window.saveSiteSettings = async function () {
         // the admin unticked stays unticked, and it is now backed by the
         // database, so nothing can put the tick back.
         renderSettingsControls(saved);
-        alert('✅ Settings saved and verified.\n\n'
-            + '• Testimonials section: ' + (hidden_sections.indexOf('testimonials') !== -1 ? 'hidden' : 'visible') + '\n'
-            + '• Solutions section: ' + (hidden_sections.indexOf('showcase') !== -1 ? 'hidden' : 'visible') + '\n'
-            + '• Navbar buttons hidden: ' + nav_items.length);
+        alert('âœ… Settings saved and verified.\n\n'
+            + 'â€¢ Testimonials section: ' + (hidden_sections.indexOf('testimonials') !== -1 ? 'hidden' : 'visible') + '\n'
+            + 'â€¢ Solutions section: ' + (hidden_sections.indexOf('showcase') !== -1 ? 'hidden' : 'visible') + '\n'
+            + 'â€¢ Navbar buttons hidden: ' + nav_items.length);
     } finally {
         if (btn) { btn.disabled = false; btn.innerHTML = originalLabel; }
     }
@@ -1731,7 +1731,7 @@ window.buildNavControlList = async function (hiddenNavs, order) {
     }
 
     // Ticked = this button IS in the navbar. (The old rows said "Tick to hide",
-    // which is the opposite of the section switches right below them — the
+    // which is the opposite of the section switches right below them â€” the
     // reason unticking "Testimonials" appeared to revert.)
     list.innerHTML = knownNavs.map(n => {
         const visible = hidden.indexOf(n.id) === -1;
@@ -1772,7 +1772,7 @@ async function loadPaymentMethods() {
         <div class="admin-item">
             <div class="item-content">
                 <strong>${p.method_name}</strong>
-                <small>${p.account_title} — ${p.account_number}</small>
+                <small>${p.account_title} â€” ${p.account_number}</small>
             </div>
             <div class="item-actions">
                 <button class="icon-btn delete-btn" onclick="deletePaymentMethod(${p.id})" title="Delete"><i class="fas fa-trash"></i></button>
@@ -1796,7 +1796,7 @@ if (paymentForm) {
         try {
             const { error } = await window.supabaseClient.from('payment_methods').insert([payload]);
             if (error) throw error;
-            alert('✅ Payment method saved!');
+            alert('âœ… Payment method saved!');
             paymentForm.reset();
             loadPaymentMethods();
         } catch (err) { alert('Error: ' + err.message); }
@@ -1816,7 +1816,7 @@ window.deletePaymentMethod = async function (id) {
 async function loadAdminOffers() {
     const wrap = document.getElementById('adminOffersTableWrap');
     if (!wrap) return;
-    wrap.innerHTML = crmTableMessage('Loading offers…');
+    wrap.innerHTML = crmTableMessage('Loading offersâ€¦');
     const { data, error } = await fetchCrmOffers();
     if (error) {
         wrap.innerHTML = crmTableMessage(
@@ -1845,7 +1845,7 @@ async function loadAdminOffers() {
                 ${data.map(o => `
                     <tr>
                         <td class="cell-title">${escapeAdminHtml(o.title || 'Untitled offer')}</td>
-                        <td class="cell-muted">${escapeAdminHtml(o.discount_text || '—')}</td>
+                        <td class="cell-muted">${escapeAdminHtml(o.discount_text || 'â€”')}</td>
                         <td>${crmStatusPill(o.is_active)}</td>
                         <td class="cell-muted">${crmDate(o.created_at)}</td>
                         <td>
@@ -1869,7 +1869,7 @@ window.resetOfferForm = function () {
     const active = document.getElementById('offerActive');
     if (active) active.checked = true;
     const heading = document.getElementById('offerFormHeading');
-    if (heading) heading.textContent = '➕ Add New Offer';
+    if (heading) heading.textContent = 'âž• Add New Offer';
 };
 
 const offerForm = document.getElementById('offerForm');
@@ -1893,7 +1893,7 @@ if (offerForm) {
             const { data, error } = await query;
             const failure = crmWriteError(error, data, 'offers');
             if (failure) throw failure;
-            alert(editId ? '✅ Offer updated!' : '✅ Offer created!');
+            alert(editId ? 'âœ… Offer updated!' : 'âœ… Offer created!');
             window.resetOfferForm();
             await loadAdminOffers();
             loadAdminServices(); // service rows show the offer name
@@ -1912,7 +1912,7 @@ window.editAdminOffer = function (id) {
     document.getElementById('offerTitle').value = offer.title || '';
     document.getElementById('offerDiscountText').value = offer.discount_text || '';
     document.getElementById('offerActive').checked = !!offer.is_active;
-    document.getElementById('offerFormHeading').textContent = '✏️ Edit Offer';
+    document.getElementById('offerFormHeading').textContent = 'âœï¸ Edit Offer';
     const form = document.getElementById('offerForm');
     if (form && form.scrollIntoView) form.scrollIntoView({ behavior: 'smooth', block: 'center' });
 };
@@ -1942,10 +1942,10 @@ window.deleteAdminOffer = async function (id) {
 async function loadAdminServices() {
     const wrap = document.getElementById('adminServicesTableWrap');
     if (!wrap) return;
-    wrap.innerHTML = crmTableMessage('Loading services…');
+    wrap.innerHTML = crmTableMessage('Loading servicesâ€¦');
     const { data: offers } = await fetchCrmOffers();
     renderCrmOfferOptions(offers);
-    // Plans for every service, so the table can show "2 plans · from PKR x/mo".
+    // Plans for every service, so the table can show "2 plans Â· from PKR x/mo".
     const { data: planRows, error: planReadError } = await window.supabaseClient
         .from('service_plans')
         .select('*')
@@ -1993,11 +1993,11 @@ async function loadAdminServices() {
                     const offer = s.offer_id ? offerById[s.offer_id] : null;
                     const offerCell = offer
                         ? `<span class="cell-title">${escapeAdminHtml(offer.title || 'Untitled offer')}</span>${offer.discount_text ? `<br><span class="cell-muted">${escapeAdminHtml(offer.discount_text)}</span>` : ''}${offer.is_active ? '' : '<br><span class="cell-muted">(inactive)</span>'}`
-                        : '<span class="cell-muted">—</span>';
+                        : '<span class="cell-muted">â€”</span>';
                     const plans = plansByService[s.id] || [];
                     const planCell = plans.length
                         ? `<span class="cell-title">${plans.length} plan${plans.length === 1 ? '' : 's'}</span>`
-                          + `<br><span class="cell-muted">${escapeAdminHtml(plans.map(p => p.plan_name).join(' · '))}</span>`
+                          + `<br><span class="cell-muted">${escapeAdminHtml(plans.map(p => p.plan_name).join(' Â· '))}</span>`
                           + (s.discount_applies_to_all_plans ? '<br><span class="cell-muted">discount on every plan</span>' : '')
                         : '<span class="cell-muted">One-time only</span>';
                     return `
@@ -2033,7 +2033,7 @@ async function loadAdminServices() {
 }
 
 /* ============================================================
-   SERVICES — CARD IMAGE
+   SERVICES â€” CARD IMAGE
    Schema: category + image_url on public.services
    SQL:    supabase/migrations/20261215_services_media_and_project_chat.sql
    ============================================================ */
@@ -2054,7 +2054,7 @@ function setServiceImageStatus(text, isError) {
     const el = document.getElementById('serviceImageStatus');
     if (!el) return;
     el.textContent = text || '';
-    el.style.color = isError ? '#f87171' : 'var(--text-muted)';
+    el.style.color = isError ? 'var(--danger)' : 'var(--text-muted)';
 }
 
 window.previewServiceImage = function () {
@@ -2073,7 +2073,7 @@ window.previewServiceImage = function () {
     wrap.style.display = 'block';
     img.onerror = () => {
         wrap.style.display = 'none';
-        setServiceImageStatus('That image URL could not be loaded — check the link.', true);
+        setServiceImageStatus('That image URL could not be loaded â€” check the link.', true);
     };
     img.onload = () => setServiceImageStatus('', false);
     img.src = url;
@@ -2086,12 +2086,12 @@ window.handleServiceImageUpload = async function (input) {
     if (!file) return;
 
     if (!/^image\//i.test(file.type || '')) {
-        setServiceImageStatus('Only image files (JPG, PNG, WebP…) can be uploaded.', true);
+        setServiceImageStatus('Only image files (JPG, PNG, WebPâ€¦) can be uploaded.', true);
         input.value = '';
         return;
     }
     if (file.size > SERVICE_IMAGE_MAX_BYTES) {
-        setServiceImageStatus('That image is larger than 5 MB — compress it, or paste a hosted URL instead.', true);
+        setServiceImageStatus('That image is larger than 5 MB â€” compress it, or paste a hosted URL instead.', true);
         input.value = '';
         return;
     }
@@ -2099,8 +2099,8 @@ window.handleServiceImageUpload = async function (input) {
     const urlField = document.getElementById('serviceImageUrl');
     const btn = document.getElementById('serviceImageUploadBtn');
     const originalBtn = btn ? btn.innerHTML : '';
-    if (btn) { btn.disabled = true; btn.innerHTML = 'Uploading…'; }
-    setServiceImageStatus('Uploading…', false);
+    if (btn) { btn.disabled = true; btn.innerHTML = 'Uploadingâ€¦'; }
+    setServiceImageStatus('Uploadingâ€¦', false);
 
     try {
         const ext = (String(file.name || '').split('.').pop() || 'jpg')
@@ -2117,14 +2117,14 @@ window.handleServiceImageUpload = async function (input) {
 
         if (urlField) urlField.value = publicUrl;
         window.previewServiceImage();
-        setServiceImageStatus('Uploaded — save the service to keep it.', false);
+        setServiceImageStatus('Uploaded â€” save the service to keep it.', false);
     } catch (err) {
         const message = String((err && err.message) || err || '');
         if (/bucket/i.test(message) || /not found/i.test(message)) {
             setServiceImageStatus('The "' + SERVICE_IMAGE_BUCKET + '" bucket does not exist yet. Run '
                 + SERVICE_MEDIA_MIGRATION_FILE + '.', true);
         } else {
-            setServiceImageStatus(message || 'Upload failed — you can paste an image URL instead.', true);
+            setServiceImageStatus(message || 'Upload failed â€” you can paste an image URL instead.', true);
         }
     } finally {
         if (btn) { btn.disabled = false; btn.innerHTML = originalBtn; }
@@ -2149,7 +2149,7 @@ window.resetServiceForm = function () {
     setServiceImageStatus('', false);
     renderPlanRows([]);
     const heading = document.getElementById('serviceFormHeading');
-    if (heading) heading.textContent = '➕ Add New Service';
+    if (heading) heading.textContent = 'âž• Add New Service';
     renderCrmOfferOptions(crmOffersCache);
 };
 
@@ -2208,7 +2208,7 @@ if (serviceForm) {
             const serviceId = editId || (data && data[0] ? data[0].id : null);
             if (serviceId) await saveServicePlans(serviceId, collectPlanRows());
 
-            alert(editId ? '✅ Service updated!' : '✅ Service created!');
+            alert(editId ? 'âœ… Service updated!' : 'âœ… Service created!');
             if (mediaSkipped) {
                 alert('The category and image were skipped because those columns do not exist yet.\n\n'
                     + 'Run ' + SERVICE_MEDIA_MIGRATION_FILE + ' in the Supabase SQL Editor, then save again.');
@@ -2242,7 +2242,7 @@ window.editAdminService = function (id) {
     const discountAll = document.getElementById('serviceDiscountAllPlans');
     if (discountAll) discountAll.checked = service.discount_applies_to_all_plans === true;
     renderPlanRows((crmPlansCache || []).filter(plan => plan.service_id === service.id));
-    document.getElementById('serviceFormHeading').textContent = '✏️ Edit Service';
+    document.getElementById('serviceFormHeading').textContent = 'âœï¸ Edit Service';
     const form = document.getElementById('serviceForm');
     if (form && form.scrollIntoView) form.scrollIntoView({ behavior: 'smooth', block: 'center' });
 };
@@ -2256,7 +2256,7 @@ window.toggleAdminService = async function (id, makeActive) {
 };
 
 window.deleteAdminService = async function (id) {
-    if (!confirm('Delete this service? Existing orders keep their history — the service link is just cleared.')) return;
+    if (!confirm('Delete this service? Existing orders keep their history â€” the service link is just cleared.')) return;
     const { data, error } = await window.supabaseClient.from('services').delete().eq('id', id).select('id');
     const failure = crmWriteError(error, data, 'services');
     if (failure) { alert('Error: ' + failure.message); return; }
@@ -2266,7 +2266,7 @@ window.deleteAdminService = async function (id) {
 };
 
 /* ============================================================
-   CRM — MULTI-INSTALLMENT PLANS (per service)
+   CRM â€” MULTI-INSTALLMENT PLANS (per service)
    Table: public.service_plans
    SQL:   supabase/migrations/20261214_service_plans_admin_notifications.sql
    ============================================================ */
@@ -2292,7 +2292,7 @@ window.addPlanRow = function (plan) {
     row.setAttribute('data-plan-id', p.id || '');
     row.innerHTML = `
         <div class="crm-plan-row-top">
-            <input type="text" class="plan-name" placeholder="Plan name — e.g. 3 Months Easy Plan" value="${escapeAdminHtml(p.plan_name || '')}" />
+            <input type="text" class="plan-name" placeholder="Plan name â€” e.g. 3 Months Easy Plan" value="${escapeAdminHtml(p.plan_name || '')}" />
             <label class="admin-check-row crm-plan-active"><input type="checkbox" class="plan-active" ${p.is_active === false ? '' : 'checked'} /> <span>Active</span></label>
             <button type="button" class="icon-btn delete-btn" title="Remove this plan" onclick="removePlanRow(this)"><i class="fas fa-trash"></i></button>
         </div>
@@ -2316,7 +2316,7 @@ window.addPlanRow = function (plan) {
         }
         const total = Number(totalField.value) || 0;
         calc.textContent = months > 0
-            ? `${crmMoney(down)} down + ${crmMoney(monthly)} × ${months} months = ${crmMoney(total)}`
+            ? `${crmMoney(down)} down + ${crmMoney(monthly)} Ã— ${months} months = ${crmMoney(total)}`
             : (total ? `One-time total ${crmMoney(total)}` : 'Fill the fields to see the breakdown');
     };
     row.querySelectorAll('input').forEach(input => input.addEventListener('input', recalc));
@@ -2394,7 +2394,7 @@ async function saveServicePlans(serviceId, rows) {
 }
 
 /* ============================================================
-   CRM — MANAGE SERVICES & MANAGE OFFERS (phase 1)
+   CRM â€” MANAGE SERVICES & MANAGE OFFERS (phase 1)
    Tables: public.offers / public.services
    SQL:    supabase/migrations/20261210_crm_services_offers_orders.sql
    ============================================================ */
@@ -2415,14 +2415,14 @@ function escapeAdminHtml(value) {
 
 function crmMoney(value) {
     const num = Number(value);
-    if (!isFinite(num)) return '—';
+    if (!isFinite(num)) return 'â€”';
     return 'PKR ' + num.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
 }
 
 function crmDate(value) {
-    if (!value) return '—';
+    if (!value) return 'â€”';
     const d = new Date(value);
-    return isNaN(d.getTime()) ? '—' : d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+    return isNaN(d.getTime()) ? 'â€”' : d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
 function crmStatusPill(isActive) {
@@ -2446,7 +2446,7 @@ function crmWriteError(error, rows, table) {
         return error;
     }
     if (!rows || rows.length === 0) {
-        return new Error(`Nothing was saved — the "${table}" row level security policies are blocking this account. Run ${CRM_MIGRATION_FILE} in the Supabase SQL Editor and make sure this user's profiles.role is "admin".`);
+        return new Error(`Nothing was saved â€” the "${table}" row level security policies are blocking this account. Run ${CRM_MIGRATION_FILE} in the Supabase SQL Editor and make sure this user's profiles.role is "admin".`);
     }
     return null;
 }
@@ -2471,7 +2471,7 @@ function renderCrmOfferOptions(offers, includeId) {
     if (!select) return;
     const previous = select.value;
     const usable = (offers || []).filter(o => o.is_active || o.id === includeId);
-    select.innerHTML = '<option value="">— No offer —</option>' + usable.map(o =>
+    select.innerHTML = '<option value="">â€” No offer â€”</option>' + usable.map(o =>
         `<option value="${escapeAdminHtml(o.id)}">${escapeAdminHtml(o.title || 'Untitled offer')}${o.is_active ? '' : ' (inactive)'}</option>`
     ).join('');
     const wanted = includeId || previous;
@@ -2481,10 +2481,10 @@ function renderCrmOfferOptions(offers, includeId) {
 }
 
 
-console.log('✅ admin.js loaded successfully (Full Version with Fixes).');
+console.log('âœ… admin.js loaded successfully (Full Version with Fixes).');
 
 /* ============================================================
-   CRM — ORDERS FROM OUTSIDER (client inquiries, phase 2)
+   CRM â€” ORDERS FROM OUTSIDER (client inquiries, phase 2)
    A client sends an inquiry from the dashboard; the admin reads it
    here and moves it pending -> in_discussion -> deal_done/cancelled.
    Table: public.inquiries
@@ -2527,7 +2527,7 @@ function crmInquiryWriteError(error, rows) {
         return error;
     }
     if (!rows || rows.length === 0) {
-        return new Error(`Nothing was saved — the "inquiries" row level security policies are blocking this account. Run ${INQUIRIES_MIGRATION} in the Supabase SQL Editor and make sure this user's profiles.role is "admin".`);
+        return new Error(`Nothing was saved â€” the "inquiries" row level security policies are blocking this account. Run ${INQUIRIES_MIGRATION} in the Supabase SQL Editor and make sure this user's profiles.role is "admin".`);
     }
     return null;
 }
@@ -2535,7 +2535,7 @@ function crmInquiryWriteError(error, rows) {
 async function loadAdminInquiries() {
     const wrap = document.getElementById('adminInquiriesTableWrap');
     if (!wrap) return;
-    wrap.innerHTML = crmTableMessage('Loading client inquiries…');
+    wrap.innerHTML = crmTableMessage('Loading client inquiriesâ€¦');
 
     const { data, error } = await window.supabaseClient
         .from('inquiries')
@@ -2615,7 +2615,7 @@ async function loadAdminInquiries() {
                     const planCell = item.plan_id
                         ? (settingPlan
                             ? `<span class="cell-title">${escapeAdminHtml(settingPlan.plan_name || 'Plan')}</span><br><span class="cell-muted">${settingPlan.total_months > 0
-                                ? `${crmMoney(settingPlan.monthly_installment)} × ${settingPlan.total_months} mo`
+                                ? `${crmMoney(settingPlan.monthly_installment)} Ã— ${settingPlan.total_months} mo`
                                 : crmMoney(settingPlan.total_cost)}</span>`
                             : '<span class="cell-muted">Deleted plan</span>')
                         : '<span class="cell-muted">One-time</span>';
@@ -2625,7 +2625,7 @@ async function loadAdminInquiries() {
                     // name / email columns that table already stores.
                     const clientName = (profile && profile.name) || item.name || 'Unknown client';
                     const clientEmail = (profile && profile.email) || item.email
-                        || (item.user_id ? 'User ID ' + escapeAdminHtml(String(item.user_id).slice(0, 8)) + '…' : 'No account linked');
+                        || (item.user_id ? 'User ID ' + escapeAdminHtml(String(item.user_id).slice(0, 8)) + 'â€¦' : 'No account linked');
                     const serviceName = service
                         ? service.name
                         : (item.service_id ? 'Deleted service' : 'No service selected');
@@ -2637,7 +2637,7 @@ async function loadAdminInquiries() {
                         </td>
                         <td class="cell-muted">${escapeAdminHtml(serviceName)}</td>
                         <td>${planCell}</td>
-                        <td><span class="cell-message">${escapeAdminHtml(item.message || '—')}</span></td>
+                        <td><span class="cell-message">${escapeAdminHtml(item.message || 'â€”')}</span></td>
                         <td class="cell-muted">${crmDate(item.created_at)}</td>
                         <td>${crmInquiryStatusPill(status)}</td>
                         <td>
@@ -2671,7 +2671,7 @@ window.updateInquiryStatus = async function (id, status) {
 };
 
 /* ============================================================
-   CRM — PHASE 3: DEAL DONE, CONFIRMED ORDERS, REVENUE, SLIPS
+   CRM â€” PHASE 3: DEAL DONE, CONFIRMED ORDERS, REVENUE, SLIPS
    An inquiry becomes an order row when the admin completes the Deal Done
    form. Orders live in public.orders, printable slips in public.slips.
    SQL: supabase/migrations/20261212_crm_deals_orders_revenue.sql
@@ -2717,7 +2717,7 @@ function crmOrderWriteError(error, rows) {
         return error;
     }
     if (!rows || rows.length === 0) {
-        return new Error(`Nothing was saved — the "orders" row level security policies are blocking this account. Run ${DEALS_MIGRATION} in the Supabase SQL Editor and make sure this user's profiles.role is "admin".`);
+        return new Error(`Nothing was saved â€” the "orders" row level security policies are blocking this account. Run ${DEALS_MIGRATION} in the Supabase SQL Editor and make sure this user's profiles.role is "admin".`);
     }
     return null;
 }
@@ -2766,12 +2766,12 @@ async function resolveOrderNames() {
     (servicesRes.data || []).forEach(s => { crmOrderServices[s.id] = s; });
 }
 
-/* ---------- CONFIRMED ORDERS (📦 tab) ---------- */
+/* ---------- CONFIRMED ORDERS (ðŸ“¦ tab) ---------- */
 
 async function loadAdminOrders() {
     const wrap = document.getElementById('adminOrdersTableWrap');
     if (!wrap) return;
-    wrap.innerHTML = crmTableMessage('Loading confirmed orders…');
+    wrap.innerHTML = crmTableMessage('Loading confirmed ordersâ€¦');
 
     const { error } = await fetchCrmOrders();
     if (error) {
@@ -2810,8 +2810,8 @@ function renderAdminOrdersTable() {
     // Workload counts on the sub-tabs.
     const inProcessBtn = document.getElementById('btnOrdersInProcess');
     const completedBtn = document.getElementById('btnOrdersCompleted');
-    if (inProcessBtn) inProcessBtn.textContent = `🛠️ In Process (${inProcess.length})`;
-    if (completedBtn) completedBtn.textContent = `✅ Completed (${completed.length})`;
+    if (inProcessBtn) inProcessBtn.textContent = `ðŸ› ï¸ In Process (${inProcess.length})`;
+    if (completedBtn) completedBtn.textContent = `âœ… Completed (${completed.length})`;
 
     const rows = crmOrdersView === 'completed' ? completed : inProcess;
     if (!rows.length) {
@@ -2843,7 +2843,7 @@ function renderAdminOrderRow(order) {
     const service = order.service_id ? crmOrderServices[order.service_id] : null;
     const clientName = (profile && profile.name) || order.party_name || 'Client';
     const clientEmail = (profile && profile.email)
-        || (order.user_id ? 'User ' + String(order.user_id).slice(0, 8) + '…' : 'No account linked');
+        || (order.user_id ? 'User ' + String(order.user_id).slice(0, 8) + 'â€¦' : 'No account linked');
     const serviceName = service ? service.name : (order.service_id ? 'Deleted service' : 'No service');
     const total = crmMoneyValue(order.total_amount);
     const advance = crmMoneyValue(order.advance_paid);
@@ -2855,7 +2855,7 @@ function renderAdminOrderRow(order) {
     return `
     <tr>
         <td>
-            <span class="cell-title">${escapeAdminHtml(order.order_id_string || '—')}</span>
+            <span class="cell-title">${escapeAdminHtml(order.order_id_string || 'â€”')}</span>
             <span class="cell-muted">${crmDate(order.created_at)}</span>
         </td>
         <td>
@@ -2897,12 +2897,12 @@ window.cancelAdminOrder = async function (id) {
     await Promise.all([loadAdminOrders(), loadAdminRevenue()]);
 };
 
-/* ---------- REVENUE (💰 tab) ---------- */
+/* ---------- REVENUE (ðŸ’° tab) ---------- */
 
 async function loadAdminRevenue() {
     const wrap = document.getElementById('revenueTableWrap');
     if (!wrap) return;
-    wrap.innerHTML = crmTableMessage('Calculating revenue…');
+    wrap.innerHTML = crmTableMessage('Calculating revenueâ€¦');
 
     const { error } = await fetchCrmOrders();
     if (error) {
@@ -2981,7 +2981,7 @@ function renderRevenueRow(order) {
     const advance = crmMoneyValue(order.advance_paid);
     return `
     <tr>
-        <td><span class="cell-title">${escapeAdminHtml(order.order_id_string || '—')}</span></td>
+        <td><span class="cell-title">${escapeAdminHtml(order.order_id_string || 'â€”')}</span></td>
         <td class="cell-muted">${escapeAdminHtml(clientName)}</td>
         <td class="cell-muted">${escapeAdminHtml(serviceName)}</td>
         <td>${crmOrderStatusPill(order.status)}</td>
@@ -3013,7 +3013,7 @@ function updateDealPaymentStatus() {
     const advance = Number((advanceEl && advanceEl.value) || 0);
     const key = crmPaymentStatusFor(total, advance);
     field.value = ORDER_PAYMENT_LABELS[key]
-        + (key === 'partial' ? ' — balance ' + crmMoney(total - advance) : '');
+        + (key === 'partial' ? ' â€” balance ' + crmMoney(total - advance) : '');
 }
 
 // inquiries.id is a uuid on a project created by 20261211, but this project's
@@ -3120,7 +3120,7 @@ if (dealDoneForm) {
         };
         // order_id_string is generated by the phase 3 trigger (NN-ORD-2026-001).
 
-        if (btn) { btn.disabled = true; btn.innerHTML = 'Creating order…'; }
+        if (btn) { btn.disabled = true; btn.innerHTML = 'Creating orderâ€¦'; }
         try {
             const { data, error } = await window.supabaseClient
                 .from('orders')
@@ -3142,7 +3142,7 @@ if (dealDoneForm) {
             if (statusFailure) {
                 alert('Order ' + (order.order_id_string || order.id) + ' created, but the inquiry could not be marked Deal Done: ' + statusFailure.message);
             } else {
-                alert('✅ Order ' + (order.order_id_string || order.id) + ' created and the inquiry marked Deal Done.');
+                alert('âœ… Order ' + (order.order_id_string || order.id) + ' created and the inquiry marked Deal Done.');
             }
             await Promise.all([loadAdminInquiries(), loadAdminOrders(), loadAdminRevenue()]);
         } catch (err) {
@@ -3154,7 +3154,7 @@ if (dealDoneForm) {
     });
 }
 
-/* ---------- SMART SLIP GENERATOR (🧾 tab) ---------- */
+/* ---------- SMART SLIP GENERATOR (ðŸ§¾ tab) ---------- */
 
 // Generic field readers, shared by the Deal Done form and the slip form.
 function slipFieldValue(id) {
@@ -3300,7 +3300,7 @@ window.generateSlip = async function () {
         }
     }
 
-    if (btn) { btn.disabled = true; btn.innerHTML = 'Generating…'; }
+    if (btn) { btn.disabled = true; btn.innerHTML = 'Generatingâ€¦'; }
     try {
         const result = await saveSlipRecord(orderRow, slipData);
         const blocked = result.error || !result.row;
@@ -3323,10 +3323,10 @@ window.generateSlip = async function () {
                 + '. Run ' + escapeAdminHtml(DEALS_MIGRATION) + ' in the Supabase SQL Editor.');
         } else if (orderRow) {
             setAuthStatus('slipStatus', 'success',
-                '✅ Slip saved and linked to ' + escapeAdminHtml(slipData.orderId) + ' — the client can open it from My Orders.');
+                'âœ… Slip saved and linked to ' + escapeAdminHtml(slipData.orderId) + ' â€” the client can open it from My Orders.');
         } else {
             setAuthStatus('slipStatus', 'success',
-                '✅ Slip saved (not linked to an order). Use "Send to User Dashboard" to attach it to an order.');
+                'âœ… Slip saved (not linked to an order). Use "Send to User Dashboard" to attach it to an order.');
         }
     } catch (err) {
         setAuthStatus('slipStatus', 'error', escapeAdminHtml((err && err.message) || 'Could not generate the slip.'));
@@ -3405,27 +3405,27 @@ window.emailSlip = function () {
         return cur + ' ' + (Number(value) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     };
 
-    const subject = 'Payment Slip ' + (s.slipNumber || '') + (s.orderId ? ' — ' + s.orderId : '');
+    const subject = 'Payment Slip ' + (s.slipNumber || '') + (s.orderId ? ' â€” ' + s.orderId : '');
     const lines = [
         s.companyName || 'NEXIFY NOVA',
         s.companyAddress || '',
-        [s.companyPhone, s.companyEmail, s.companyWebsite].filter(Boolean).join(' · '),
+        [s.companyPhone, s.companyEmail, s.companyWebsite].filter(Boolean).join(' Â· '),
         '',
-        'Payment Slip: ' + (s.slipNumber || '—'),
+        'Payment Slip: ' + (s.slipNumber || 'â€”'),
         'Date: ' + (s.date || ''),
-        'Order ID: ' + (s.orderId || '—'),
-        'Party ID: ' + (s.partyId || '—'),
+        'Order ID: ' + (s.orderId || 'â€”'),
+        'Party ID: ' + (s.partyId || 'â€”'),
         '',
-        'Client: ' + (s.clientName || '—'),
+        'Client: ' + (s.clientName || 'â€”'),
         s.clientCompany ? 'Company: ' + s.clientCompany : '',
         s.clientAddress ? 'Address: ' + s.clientAddress : '',
         '',
-        'Bank: ' + (s.bankName || '—'),
-        'Account Title: ' + (s.accountTitle || '—'),
-        'Account Number: ' + (s.accountNumber || '—'),
+        'Bank: ' + (s.bankName || 'â€”'),
+        'Account Title: ' + (s.accountTitle || 'â€”'),
+        'Account Number: ' + (s.accountNumber || 'â€”'),
         s.bankIban ? 'IBAN: ' + s.bankIban : '',
         '',
-        'Description: ' + (s.description || '—'),
+        'Description: ' + (s.description || 'â€”'),
         'Total Amount: ' + money(total),
         'Advance Paid: ' + money(advance),
         'Balance Due: ' + money(total - advance),
@@ -3452,7 +3452,7 @@ window.sendSlipToDashboard = async function () {
 
     const order = await resolveOrderForSlip(target);
     if (!order) {
-        setAuthStatus('slipStatus', 'error', 'No order matches "' + escapeAdminHtml(target) + '". Use the NN-ORD-… id or the client user id.');
+        setAuthStatus('slipStatus', 'error', 'No order matches "' + escapeAdminHtml(target) + '". Use the NN-ORD-â€¦ id or the client user id.');
         return;
     }
 
@@ -3463,7 +3463,7 @@ window.sendSlipToDashboard = async function () {
     }
     if (!result.row) {
         setAuthStatus('slipStatus', 'error',
-            'Nothing was saved — the "slips" row level security policies blocked this account. Run '
+            'Nothing was saved â€” the "slips" row level security policies blocked this account. Run '
             + escapeAdminHtml(DEALS_MIGRATION) + ' in the Supabase SQL Editor.');
         return;
     }
@@ -3478,8 +3478,8 @@ window.sendSlipToDashboard = async function () {
     const shareInput = document.getElementById('slipShareTarget');
     if (shareInput) shareInput.value = '';
     setAuthStatus('slipStatus', 'success',
-        '✅ Slip sent to ' + escapeAdminHtml(order.order_id_string || order.id)
-        + ' — it now shows under the client\'s My Orders tab.');
+        'âœ… Slip sent to ' + escapeAdminHtml(order.order_id_string || order.id)
+        + ' â€” it now shows under the client\'s My Orders tab.');
 };
 
 window.resetSlipForm = function () {
@@ -3522,19 +3522,19 @@ window.openSlipForOrder = async function (orderId) {
     await window.loadSlipFromOrder();
 };
 
-console.log('✅ CRM phase 3 (orders, revenue, slips) loaded.');
+console.log('âœ… CRM phase 3 (orders, revenue, slips) loaded.');
 
 /* ============================================================
-   ADMIN NOTIFICATIONS — fixed rail, blinking bell, ticker, voice
+   ADMIN NOTIFICATIONS â€” fixed rail, blinking bell, ticker, voice
    ------------------------------------------------------------
    public.notify_events is written by database triggers
    (notify_on_inquiry / notify_on_order / notify_on_profile), so the
    dashboard does not need to trust the browser to report an event.
    This module only reads that table:
 
-     • red badge with the unread count + blinking bell
-     • scrolling "LIVE" ticker with the latest events
-     • window.speechSynthesis announcement for events that arrive while
+     â€¢ red badge with the unread count + blinking bell
+     â€¢ scrolling "LIVE" ticker with the latest events
+     â€¢ window.speechSynthesis announcement for events that arrive while
        the dashboard is open (never for the backlog on first load)
    SQL: supabase/migrations/20261214_service_plans_admin_notifications.sql
    ============================================================ */
@@ -3619,7 +3619,7 @@ function renderAdminBell() {
         bell.setAttribute('title', unread > 0 ? unread + ' unread notification(s)' : 'Notifications');
     }
     document.title = unread > 0
-        ? '(' + unread + ') Nexify Nova — Admin'
+        ? '(' + unread + ') Nexify Nova â€” Admin'
         : document.title.replace(/^\(\d+\+?\)\s*/, '');
 }
 
@@ -3702,7 +3702,7 @@ function renderAdminTicker() {
     if (!ticker || !track) return;
 
     adminTickerItems = adminNotifyRows.slice(0, 10).map(row =>
-        '• ' + (row.title || 'Event') + (row.body ? ' — ' + row.body : ''));
+        'â€¢ ' + (row.title || 'Event') + (row.body ? ' â€” ' + row.body : ''));
     if (!adminTickerItems.length) {
         ticker.hidden = true;
         if (adminTickerTimer) { clearInterval(adminTickerTimer); adminTickerTimer = null; }

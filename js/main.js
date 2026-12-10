@@ -84,7 +84,7 @@ if (canvas) {
             this.size = Math.random() * 2 + 0.5;
             this.speedX = (Math.random() - 0.5) * 0.4;
             this.speedY = (Math.random() - 0.5) * 0.4;
-            this.opacity = Math.random() * 0.3 + 0.1;
+            this.opacity = Math.random() * 0.28 + 0.12;
         }
         update() {
             this.x += this.speedX;
@@ -95,7 +95,9 @@ if (canvas) {
         draw() {
             ctx.beginPath();
             ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
-            ctx.fillStyle = 'rgba(212, 160, 43, ' + this.opacity + ')';
+            // Brand blue (37, 99, 235) instead of the old gold: on the light
+            // hero the dots read as a faint tech grid, not glitter.
+            ctx.fillStyle = 'rgba(37, 99, 235, ' + this.opacity + ')';
             ctx.fill();
             for (let i = 0; i < particles.length; i++) {
                 const dx = this.x - particles[i].x;
@@ -105,7 +107,7 @@ if (canvas) {
                     ctx.beginPath();
                     ctx.moveTo(this.x, this.y);
                     ctx.lineTo(particles[i].x, particles[i].y);
-                    ctx.strokeStyle = 'rgba(212, 160, 43, ' + (0.06 * (1 - distance / 120)) + ')';
+                    ctx.strokeStyle = 'rgba(37, 99, 235, ' + (0.1 * (1 - distance / 120)) + ')';
                     ctx.lineWidth = 0.5;
                     ctx.stroke();
                 }
@@ -509,7 +511,7 @@ async function checkNavbarNotifications() {
         const { count: orderCount } = await window.supabaseClient.from('employee_orders').select('*', { count: 'exact', head: true }).eq('has_new_update', true);
         const { count: chatCount }  = await window.supabaseClient.from('employee_orders').select('*', { count: 'exact', head: true }).eq('admin_chat_unread', true);
         if ((orderCount || 0) + (chatCount || 0) > 0) {
-            label.style.color = '#2ecc71';
+            label.style.color = 'var(--success)';
             label.style.fontWeight = 'bold';
         } else {
             label.style.color = '';
@@ -522,10 +524,10 @@ async function checkNavbarNotifications() {
         const { count: orderCount } = await window.supabaseClient.from('employee_orders').select('*', { count: 'exact', head: true }).eq('employee_id', currentUser.id).eq('has_new_update', true);
 
         if ((chatCount || 0) > 0) {
-            label.style.color = '#2ecc71';
+            label.style.color = 'var(--success)';
             label.style.fontWeight = 'bold';
         } else if ((orderCount || 0) > 0) {
-            label.style.color = '#f39c12';
+            label.style.color = 'var(--warning)';
             label.style.fontWeight = 'bold';
         } else {
             label.style.color = '';
@@ -745,11 +747,13 @@ function nxToast(message, tone) {
         el.id = 'nxToast';
         el.setAttribute('role', 'status');
         el.setAttribute('aria-live', 'polite');
-        const colour = tone === 'error' ? '#ff8a94' : (tone === 'success' ? '#81c784' : 'var(--text-primary)');
+        const toneColour = tone === 'error' ? 'var(--danger)' : (tone === 'success' ? 'var(--success)' : 'var(--text-primary)');
+        const toneBg = tone === 'error' ? 'var(--danger-bg)' : (tone === 'success' ? 'var(--success-bg)' : 'var(--bg-card)');
+        const toneBorder = tone === 'error' ? 'var(--danger-border)' : (tone === 'success' ? 'var(--success-border)' : 'var(--border-subtle)');
         el.style.cssText = 'position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:100000;' +
             'max-width:min(92vw,460px);padding:14px 20px;border-radius:12px;font-family:Inter,sans-serif;' +
-            'font-size:0.9rem;line-height:1.5;text-align:center;color:' + colour + ';background:#181820;' +
-            'border:1px solid rgba(255,255,255,0.12);box-shadow:0 10px 40px rgba(0,0,0,0.55);';
+            'font-size:0.9rem;line-height:1.5;font-weight:600;text-align:center;color:' + toneColour + ';background:' + toneBg + ';' +
+            'border:1px solid ' + toneBorder + ';box-shadow:var(--shadow-pop);';
         el.textContent = message;
         document.body.appendChild(el);
         setTimeout(() => { if (el.parentNode) el.parentNode.removeChild(el); }, 5200);
@@ -803,8 +807,8 @@ window.startGoogleLogin = async function (intent, button) {
             }
         });
         if (error) throw error;
-        if (button) { button.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Redirecting to Google…'; }
-        setAuthStatus(statusId, 'info', 'Redirecting to Google…');
+        if (button) { button.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Redirecting to Googleâ€¦'; }
+        setAuthStatus(statusId, 'info', 'Redirecting to Googleâ€¦');
     } catch (err) {
         try {
             sessionStorage.removeItem(OAUTH_PENDING_KEY);
@@ -980,7 +984,7 @@ document.addEventListener('click', async function (event) {
     const email = target.getAttribute('data-resend-email');
     if (!email) return;
     target.disabled = true;
-    target.textContent = 'Sending…';
+    target.textContent = 'Sendingâ€¦';
     try {
         const { error } = await window.supabaseClient.auth.resend({
             type: 'signup',
@@ -1313,7 +1317,7 @@ if(empOrderForm) {
 
             if (error) throw error;
 
-            alert(`✅ Order ${newOrderId} submitted successfully! Waiting for Admin review.`);
+            alert(`âœ… Order ${newOrderId} submitted successfully! Waiting for Admin review.`);
             this.reset();
             loadEmployeeOrders();
             checkNavbarNotifications();
@@ -1339,38 +1343,38 @@ async function loadEmployeeOrders() {
 
     list.innerHTML = '';
     data.forEach(order => {
-        let statusColor = '#f39c12'; let actionHtml = '';
+        let statusColor = 'var(--warning)'; let actionHtml = '';
         
         const chatBlinkClass = order.employee_chat_unread ? 'btn-pulse-green' : '';
         let chatBtn = `<button class="btn btn-outline ${chatBlinkClass}" onclick="openEmployeeChat(${order.id})" style="padding:4px 10px; font-size:0.75rem; margin-left:5px;"><i class="fas fa-comments"></i> Chat</button>`;
         
         if (order.status === 'pending_review') {
-            statusColor = '#f39c12'; 
+            statusColor = 'var(--warning)'; 
             actionHtml = `<p style="color:${statusColor}; font-weight:bold; font-size:0.85rem; margin-top:10px;">Waiting for Admin Review...</p>`;
         } else if (order.status === 'price_set') {
-            statusColor = '#3498db'; 
+            statusColor = 'var(--accent)'; 
             actionHtml = `
-                <div style="margin-top:15px; padding:15px; background:rgba(52,152,219,0.1); border-radius:8px; border-left:4px solid #3498db;">
-                    <p style="font-size:0.9rem; margin-bottom:10px;">Admin has set the Final Price: <strong style="color:#3498db; font-size:1.1rem;">${order.admin_final_price} PKR</strong></p>
+                <div style="margin-top:15px; padding:15px; background:var(--accent-tint); border-radius:8px; border-left:4px solid var(--accent);">
+                    <p style="font-size:0.9rem; margin-bottom:10px;">Admin has set the Final Price: <strong style="color:var(--accent); font-size:1.1rem;">${order.admin_final_price} PKR</strong></p>
                     <div style="display:flex; gap:10px;">
                         <button class="btn btn-primary" onclick="acceptOrderPrice(${order.id})" style="padding:6px 16px; font-size:0.85rem;"><i class="fas fa-check"></i> Accept</button>
-                        <button class="btn btn-outline" onclick="rejectOrderPrice(${order.id})" style="padding:6px 16px; font-size:0.85rem; color:#e74c3c; border-color:#e74c3c;"><i class="fas fa-times"></i> Reject</button>
+                        <button class="btn btn-outline" onclick="rejectOrderPrice(${order.id})" style="padding:6px 16px; font-size:0.85rem; color:var(--danger); border-color:var(--danger);"><i class="fas fa-times"></i> Reject</button>
                     </div>
                 </div>
             `;
         } else if (order.status === 'accepted') {
-            statusColor = '#9b59b6'; 
+            statusColor = '#7c3aed'; 
             actionHtml = `<p style="color:${statusColor}; font-weight:bold; font-size:0.85rem; margin-top:10px;">You accepted the price. Waiting for Admin to complete the order.</p>`;
         } else if (order.status === 'rejected') {
-            statusColor = '#e74c3c'; 
+            statusColor = 'var(--danger)'; 
             actionHtml = `<p style="color:${statusColor}; font-weight:bold; font-size:0.85rem; margin-top:10px;">You rejected this order.</p>`;
         } else if (order.status === 'completed') {
-            statusColor = '#2ecc71'; 
+            statusColor = 'var(--success)'; 
             actionHtml = `
                 <div style="margin-top:15px; padding-top:15px; border-top:1px solid var(--border-subtle); display:flex; justify-content:space-between; align-items:center;">
-                    <span style="color:#2ecc71; font-weight:bold;">Order Completed (${order.payment_status || 'unpaid'})</span>
+                    <span style="color:var(--success); font-weight:bold;">Order Completed (${order.payment_status || 'unpaid'})</span>
                     <div>
-                        ${order.payment_status === 'unpaid' ? `<button class="btn btn-primary" onclick="markOrderAsPaid(${order.id})" style="padding:4px 10px; font-size:0.75rem; background:#2ecc71; border:none; margin-right:5px;"><i class="fas fa-money-bill"></i> Mark as Paid</button>` : ''}
+                        ${order.payment_status === 'unpaid' ? `<button class="btn btn-primary" onclick="markOrderAsPaid(${order.id})" style="padding:4px 10px; font-size:0.75rem; background:var(--success); border:none; margin-right:5px;"><i class="fas fa-money-bill"></i> Mark as Paid</button>` : ''}
                         <button class="btn btn-outline" onclick="generateInvoice(${order.id})" style="padding:4px 10px; font-size:0.75rem;"><i class="fas fa-file-invoice"></i> View Invoice</button>
                     </div>
                 </div>
@@ -1412,7 +1416,7 @@ window.acceptOrderPrice = async function(orderId) {
     if (!confirm('Are you sure you want to accept this price?')) return;
     try {
         await window.supabaseClient.from('employee_orders').update({ status: 'accepted', has_new_update: true }).eq('id', orderId);
-        alert('✅ Price accepted!');
+        alert('âœ… Price accepted!');
         loadEmployeeOrders();
         checkNavbarNotifications();
     } catch (err) { alert('Error: ' + err.message); }
@@ -1422,7 +1426,7 @@ window.rejectOrderPrice = async function(orderId) {
     if (!confirm('Are you sure you want to reject this order?')) return;
     try {
         await window.supabaseClient.from('employee_orders').update({ status: 'rejected', has_new_update: true }).eq('id', orderId);
-        alert('❌ Order rejected.');
+        alert('âŒ Order rejected.');
         loadEmployeeOrders();
         checkNavbarNotifications();
     } catch (err) { alert('Error: ' + err.message); }
@@ -1432,7 +1436,7 @@ window.markOrderAsPaid = async function(orderId) {
     if (!confirm('Have you received the payment from the client?')) return;
     try {
         await window.supabaseClient.from('employee_orders').update({ payment_status: 'paid', has_new_update: true }).eq('id', orderId);
-        alert('✅ Payment status updated to PAID. Waiting for Admin verification.');
+        alert('âœ… Payment status updated to PAID. Waiting for Admin verification.');
         loadEmployeeOrders();
         checkNavbarNotifications();
     } catch (err) { alert('Error: ' + err.message); }
@@ -1509,7 +1513,7 @@ async function loadEmployeeInvoices() {
 
     list.innerHTML = '';
     data.forEach(inv => {
-        let statusColor = inv.status === 'paid' ? '#2ecc71' : (inv.status === 'verified' ? '#3498db' : '#e74c3c');
+        let statusColor = inv.status === 'paid' ? 'var(--success)' : (inv.status === 'verified' ? 'var(--accent)' : 'var(--danger)');
         list.innerHTML += `
             <div class="admin-item" style="margin-bottom:10px; border-left-color:${statusColor};">
                 <div class="item-content">
@@ -1583,7 +1587,7 @@ if(cForm) {
             document.getElementById('successMsg').style.display = 'block';
             this.reset();
             setTimeout(() => { document.getElementById('successMsg').style.display = 'none'; }, 5000);
-            alert('✅ Thank you! Your message has been received.');
+            alert('âœ… Thank you! Your message has been received.');
             if(typeof updateDashboardStats === 'function') updateDashboardStats();
         } catch (err) { alert('Error sending message.'); }
     });
@@ -1612,7 +1616,7 @@ if(cFormModal) {
             document.getElementById('successMsgModal').style.display = 'block';
             this.reset();
             setTimeout(() => { document.getElementById('successMsgModal').style.display = 'none'; }, 5000);
-            alert('✅ Thank you! Your message has been received.');
+            alert('âœ… Thank you! Your message has been received.');
             if(typeof updateDashboardStats === 'function') updateDashboardStats();
         } catch (err) { alert('Error sending message.'); }
     });
@@ -1663,7 +1667,7 @@ if(careerF) {
             this.reset();
             document.getElementById('cvFileName').innerHTML = '<i class="fas fa-upload"></i> Choose File';
             setTimeout(() => { document.getElementById('careerSuccessMsg').style.display = 'none'; }, 5000);
-            alert('✅ Application submitted successfully!');
+            alert('âœ… Application submitted successfully!');
         } catch (error) {
             console.error(error);
             alert('Error submitting application: ' + error.message);
@@ -1760,20 +1764,12 @@ window.addEventListener('load', function() { setTimeout(animateCounters, 500); }
     setTimeout(typeNext, 800);
 })();
 
-const themeToggle = document.getElementById('themeToggle');
-const themeIcon = document.getElementById('themeIcon');
-const savedTheme = localStorage.getItem('nexify_theme');
-if (savedTheme === 'light' && themeIcon) {
-    document.body.classList.add('light-mode');
-    themeIcon.className = 'fas fa-sun';
-}
-if(themeToggle) {
-    themeToggle.addEventListener('click', function() {
-        document.body.classList.toggle('light-mode');
-        const isLight = document.body.classList.contains('light-mode');
-        if(themeIcon) themeIcon.className = isLight ? 'fas fa-sun' : 'fas fa-moon';
-        localStorage.setItem('nexify_theme', isLight ? 'light' : 'dark');
-    });
+/* Single light theme: the old dark/light toggle no longer exists. Any
+   'nexify_theme' value saved by the previous build is purged so returning
+   visitors can never land on a half-themed page. */
+document.body.classList.remove('light-mode');
+if (localStorage.getItem('nexify_theme') !== null) {
+    localStorage.removeItem('nexify_theme');
 }
 
 const filterButtons = document.querySelectorAll('.btn-filter');
@@ -1846,7 +1842,7 @@ window.addEventListener('hashchange', checkAdminHash);
 window.addEventListener('popstate', checkAdminHash);
 
 /* ============================================================
-   CLIENT DASHBOARD — SERVICES & ORDER PLACEMENT (CRM phase 2)
+   CLIENT DASHBOARD â€” SERVICES & ORDER PLACEMENT (CRM phase 2)
    A client opens "Connect to Company / Place Order" from the profile
    page, picks an active service and sends an inquiry. The admin panel
    reads the same rows in the "Orders From Outsider" tab.
@@ -1895,7 +1891,7 @@ function clientMoney(value) {
 /* ---------- SMART DISCOUNT PRICING ----------
    An offer only stores free text ("20% OFF for the first 5 clients"), so the
    percentage is read out of it. Text without a "%" (e.g. "Free hosting") is
-   treated as a label only — showing a "discounted" price that was never
+   treated as a label only â€” showing a "discounted" price that was never
    discounted would be wrong, so the plain price is kept in that case. */
 function parseOfferPercent(text) {
     if (!text) return 0;
@@ -1972,9 +1968,9 @@ function notifyAdminByEmail(payload) {
 }
 
 function clientDate(value) {
-    if (!value) return '—';
+    if (!value) return 'â€”';
     const d = new Date(value);
-    return isNaN(d.getTime()) ? '—' : d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+    return isNaN(d.getTime()) ? 'â€”' : d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
 function inquiryStatusPill(status) {
@@ -2000,7 +1996,7 @@ async function getClientSessionUser() {
 async function loadClientServices() {
     const grid = document.getElementById('clientServicesGrid');
     if (!grid) return;
-    grid.innerHTML = '<p class="admin-table-empty">Loading services…</p>';
+    grid.innerHTML = '<p class="admin-table-empty">Loading servicesâ€¦</p>';
 
     const [servicesRes, offersRes, plansRes] = await Promise.all([
         window.supabaseClient.from('services').select('*').eq('is_active', true).order('created_at', { ascending: false }),
@@ -2081,7 +2077,7 @@ async function loadClientServices() {
             const cheapest = monthlyOptions.length ? Math.min.apply(null, monthlyOptions) : 0;
             installmentNote = `<p class="service-installment-note"><i class="fas fa-calendar-alt"></i> `
                 + (cheapest > 0
-                    ? `Installments from <strong>${clientMoney(cheapest)}/month</strong> · `
+                    ? `Installments from <strong>${clientMoney(cheapest)}/month</strong> Â· `
                     : '')
                 + `${plans.length} plan${plans.length === 1 ? '' : 's'} available</p>`;
         }
@@ -2143,7 +2139,7 @@ async function loadClientInquiries() {
         return;
     }
 
-    list.innerHTML = '<p class="admin-table-empty">Loading your inquiries…</p>';
+    list.innerHTML = '<p class="admin-table-empty">Loading your inquiriesâ€¦</p>';
     const { data, error } = await window.supabaseClient
         .from('inquiries')
         .select('id, service_id, message, status, created_at')
@@ -2217,7 +2213,7 @@ window.openInquiryForm = function (serviceId, planId) {
     let offerText = 'No offer attached';
     if (ctx.offer) {
         offerText = ctx.offer.discount_text || ctx.offer.title || 'Special offer';
-        if (ctx.pricing.hasDiscount) offerText += ' · ' + offerPercentLabel(ctx.pricing.percent);
+        if (ctx.pricing.hasDiscount) offerText += ' Â· ' + offerPercentLabel(ctx.pricing.percent);
     }
 
     document.getElementById('inquiryServiceId').value = ctx.service.id;
@@ -2255,8 +2251,8 @@ function renderInquiryPlans(selectedPlanId) {
     select.innerHTML = '<option value="">One-time payment (full price)</option>' + ctx.plans.map(entry => {
         const price = entry.price;
         const label = price.months > 0
-            ? `${entry.plan.plan_name || 'Plan'} — ${clientMoney(price.down)} down + ${clientMoney(price.monthly)}/month × ${price.months}`
-            : `${entry.plan.plan_name || 'Plan'} — ${clientMoney(price.total)}`;
+            ? `${entry.plan.plan_name || 'Plan'} â€” ${clientMoney(price.down)} down + ${clientMoney(price.monthly)}/month Ã— ${price.months}`
+            : `${entry.plan.plan_name || 'Plan'} â€” ${clientMoney(price.total)}`;
         return `<option value="${escapeClientHtml(entry.plan.id)}">${escapeClientHtml(label)}</option>`;
     }).join('');
     select.value = (selectedPlanId && ctx.plans.some(entry => entry.plan.id === selectedPlanId))
@@ -2275,7 +2271,7 @@ window.updateInquiryPlanSummary = function () {
 
     let html = pricing.hasDiscount
         ? `<div class="inquiry-price-line"><span>Discounted price</span><span><del>${clientMoney(pricing.base)}</del> <strong>${clientMoney(pricing.discounted)}</strong></span></div>`
-          + `<div class="inquiry-price-save"><i class="fas fa-tag"></i> ${escapeClientHtml(offerPercentLabel(pricing.percent))} applied — you save ${clientMoney(pricing.saving)}</div>`
+          + `<div class="inquiry-price-save"><i class="fas fa-tag"></i> ${escapeClientHtml(offerPercentLabel(pricing.percent))} applied â€” you save ${clientMoney(pricing.saving)}</div>`
         : `<div class="inquiry-price-line"><span>Price</span><span><strong>${clientMoney(pricing.base)}</strong></span></div>`;
 
     if (planId) {
@@ -2286,7 +2282,7 @@ window.updateInquiryPlanSummary = function () {
                 <div class="inquiry-plan-title">${escapeClientHtml(entry.plan.plan_name || 'Installment plan')}${price.discounted ? ` <span class="plan-discount-tag">${escapeClientHtml(offerPercentLabel(pricing.percent))}</span>` : ''}</div>
                 <div class="inquiry-price-line"><span>Down payment</span><span>${clientMoney(price.down)}</span></div>
                 ${price.months > 0
-                    ? `<div class="inquiry-price-line"><span>Monthly installment</span><span>${clientMoney(price.monthly)} × ${price.months} months</span></div>`
+                    ? `<div class="inquiry-price-line"><span>Monthly installment</span><span>${clientMoney(price.monthly)} Ã— ${price.months} months</span></div>`
                     : ''}
                 <div class="inquiry-price-line inquiry-total"><span>Total cost</span><span>${clientMoney(price.total)}</span></div>
             </div>`;
@@ -2329,12 +2325,12 @@ function renderOfferPageHtml(ctx) {
                 ${price.discounted ? `<span class="plan-discount-tag">${escapeClientHtml(offerPercentLabel(pricing.percent))} applied</span>` : ''}
                 <span class="offer-plan-down">Down payment <strong>${clientMoney(price.down)}</strong></span>
                 ${price.months > 0
-                    ? `<span class="offer-plan-monthly"><strong>${clientMoney(price.monthly)}</strong><small>/month × ${price.months}</small></span>`
+                    ? `<span class="offer-plan-monthly"><strong>${clientMoney(price.monthly)}</strong><small>/month Ã— ${price.months}</small></span>`
                     : ''}
                 <span class="offer-plan-total">Total ${clientMoney(price.total)}</span>
             </button>`;
         }).join('')
-        : '<p class="offer-empty-plans">Installment plans are available on request — send an inquiry and the team will tailor one for you.</p>';
+        : '<p class="offer-empty-plans">Installment plans are available on request â€” send an inquiry and the team will tailor one for you.</p>';
 
     return `
         <div class="offer-hero">
@@ -2349,7 +2345,7 @@ function renderOfferPageHtml(ctx) {
                    <div class="offer-price-new">${clientMoney(pricing.discounted)}</div>
                    <div class="offer-save">You save ${clientMoney(pricing.saving)} <span>(${escapeClientHtml(offerPercentLabel(pricing.percent))})</span></div>`
                 : `<div class="offer-price-new">${clientMoney(pricing.base)}</div>
-                   <div class="offer-save">One-time payment · no hidden charges</div>`}
+                   <div class="offer-save">One-time payment Â· no hidden charges</div>`}
             ${ctx.offer && ctx.offer.discount_text ? `<p class="offer-terms"><i class="fas fa-circle-info"></i> ${escapeClientHtml(ctx.offer.discount_text)}</p>` : ''}
         </div>
 
@@ -2411,7 +2407,7 @@ if (inquiryForm) {
             return;
         }
 
-        if (btn) { btn.disabled = true; btn.innerHTML = 'Sending…'; }
+        if (btn) { btn.disabled = true; btn.innerHTML = 'Sendingâ€¦'; }
         try {
             const user = await getClientSessionUser();
             if (!user) {
@@ -2428,7 +2424,7 @@ if (inquiryForm) {
             if (error) throw error;
             // PostgREST answers 200 OK with zero rows when RLS swallows a write.
             if (!data || !data.length) {
-                throw new Error('Nothing was saved — the "inquiries" row level security policies are blocking this account. Run ' + INQUIRIES_MIGRATION_FILE + ' in the Supabase SQL Editor.');
+                throw new Error('Nothing was saved â€” the "inquiries" row level security policies are blocking this account. Run ' + INQUIRIES_MIGRATION_FILE + ' in the Supabase SQL Editor.');
             }
 
             // Notify the admin by email (Resend key lives in api/send-email.js).
@@ -2471,10 +2467,10 @@ if (inquiryForm) {
     });
 }
 
-console.log('✅ Client dashboard (services & inquiries) loaded.');
+console.log('âœ… Client dashboard (services & inquiries) loaded.');
 
 /* ============================================================
-   CRM PHASE 3 — CLIENT ORDERS, ORDER TRACKING & PAYMENT SLIPS
+   CRM PHASE 3 â€” CLIENT ORDERS, ORDER TRACKING & PAYMENT SLIPS
    An inquiry becomes an order when the admin marks it "Deal Done".
    The admin slip generator stores printable slips in public.slips;
    the client reads them from "My Orders" -> View Slip.
@@ -2550,7 +2546,7 @@ window.renderSlipHtml = function (slipData) {
 
 function renderSlipHead(ctx) {
     const d = ctx.d;
-    const contactLine = [d.companyPhone, d.companyEmail].filter(Boolean).join(' · ');
+    const contactLine = [d.companyPhone, d.companyEmail].filter(Boolean).join(' Â· ');
     return `
         <div class="slip-head">
             <div class="slip-brand">
@@ -2561,7 +2557,7 @@ function renderSlipHead(ctx) {
             </div>
             <div class="slip-title">
                 <h3>Payment Slip</h3>
-                <p><strong>Slip #:</strong> ${escapeClientHtml(d.slipNumber || '—')}</p>
+                <p><strong>Slip #:</strong> ${escapeClientHtml(d.slipNumber || 'â€”')}</p>
                 <p><strong>Date:</strong> ${escapeClientHtml(d.date || clientDate(new Date()))}</p>
                 <p><span class="slip-currency-chip">${escapeClientHtml(ctx.cur)}</span></p>
             </div>
@@ -2572,8 +2568,8 @@ function renderSlipMeta(ctx) {
     const d = ctx.d;
     return `
         <div class="slip-meta">
-            <div><span>Order ID</span><strong>${escapeClientHtml(d.orderId || '—')}</strong></div>
-            <div><span>Party ID</span><strong>${escapeClientHtml(d.partyId || '—')}</strong></div>
+            <div><span>Order ID</span><strong>${escapeClientHtml(d.orderId || 'â€”')}</strong></div>
+            <div><span>Party ID</span><strong>${escapeClientHtml(d.partyId || 'â€”')}</strong></div>
             <div><span>Prepared By</span><strong>${escapeClientHtml(d.employeeName || 'Admin')}</strong></div>
             <div><span>Payment Status</span><strong>${escapeClientHtml(ctx.paymentLabel)}</strong></div>
         </div>`;
@@ -2585,7 +2581,7 @@ function renderSlipParties(ctx) {
         <div class="slip-parties">
             <div class="slip-panel">
                 <h4>Client Details</h4>
-                <p><strong>${escapeClientHtml(d.clientName || '—')}</strong></p>
+                <p><strong>${escapeClientHtml(d.clientName || 'â€”')}</strong></p>
                 ${slipRow('Company', d.clientCompany)}
                 ${slipRow('Address', d.clientAddress)}
                 ${slipRow('Phone', d.clientPhone)}
@@ -2637,7 +2633,7 @@ function renderSlipTotals(ctx) {
 function renderSlipFooter(ctx) {
     const d = ctx.d;
     return `
-        <p class="slip-note">This slip is issued by ${escapeClientHtml(d.companyName || 'NEXIFY NOVA')} for the order and amount shown above. Please quote the Order ID with every transfer — any bank charges are payable by the client.</p>
+        <p class="slip-note">This slip is issued by ${escapeClientHtml(d.companyName || 'NEXIFY NOVA')} for the order and amount shown above. Please quote the Order ID with every transfer â€” any bank charges are payable by the client.</p>
         <div class="slip-sign">
             <div><span></span>Authorised Signature</div>
             <div><span></span>Client Signature</div>
@@ -2686,7 +2682,7 @@ async function loadClientOrders() {
         return;
     }
 
-    list.innerHTML = '<p class="admin-table-empty">Loading your orders…</p>';
+    list.innerHTML = '<p class="admin-table-empty">Loading your ordersâ€¦</p>';
     const { data, error } = await window.supabaseClient
         .from('orders')
         .select('id, order_id_string, service_id, status, payment_status, total_amount, advance_paid, expected_delivery_date, created_at')
@@ -2719,7 +2715,7 @@ async function loadClientOrders() {
     ]);
 
     if (servicesRes.error) console.warn('Order service lookup failed:', servicesRes.error.message);
-    // A client without a slip yet simply gets zero rows back — never let that
+    // A client without a slip yet simply gets zero rows back â€” never let that
     // hide the order list itself.
     if (slipsRes.error) console.warn('Order slip lookup failed:', slipsRes.error.message);
 

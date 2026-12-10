@@ -36,14 +36,14 @@
 }
 .nx-service-chip:hover {
     color: var(--text-primary);
-    border-color: rgba(212, 160, 43, 0.55);
+    border-color: rgba(37, 99, 235, 0.55);
     transform: translateY(-2px);
 }
 .nx-service-chip.active {
-    background: linear-gradient(135deg, var(--accent-gold), var(--accent-gold-dark));
-    border-color: var(--accent-gold);
-    color: #14140f;
-    box-shadow: 0 6px 22px rgba(212, 160, 43, 0.35);
+    background: linear-gradient(135deg, var(--accent), var(--accent-hover));
+    border-color: var(--accent);
+    color: #ffffff;
+    box-shadow: 0 6px 22px rgba(37, 99, 235, 0.35);
 }
 .nx-service-chip .nx-chip-count {
     font-size: 0.72rem;
@@ -68,9 +68,9 @@
     overflow: hidden;
     transition: transform 0.35s cubic-bezier(0.25, 0.46, 0.45, 0.94),
                 border-color 0.35s ease, box-shadow 0.35s ease;
-    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.28);
+    box-shadow: var(--shadow-card);
 }
-/* The gold edge that lights up on hover. */
+/* The accent edge that lights up on hover. */
 .nx-service-card::after {
     content: "";
     position: absolute;
@@ -81,19 +81,19 @@
     transition: box-shadow 0.35s ease;
 }
 .nx-service-card:hover {
-    transform: translateY(-8px);
-    border-color: rgba(212, 160, 43, 0.6);
-    box-shadow: 0 20px 48px rgba(0, 0, 0, 0.5), 0 0 40px rgba(212, 160, 43, 0.16);
+    transform: translateY(-6px);
+    border-color: var(--accent-tint-border);
+    box-shadow: var(--shadow-lift);
 }
 .nx-service-card:hover::after {
-    box-shadow: inset 0 0 0 1px rgba(212, 160, 43, 0.45);
+    box-shadow: inset 0 0 0 1px var(--accent-tint-border);
 }
 
 .nx-card-media {
     position: relative;
     aspect-ratio: 16 / 10;
     overflow: hidden;
-    background: linear-gradient(135deg, #1c1c26, #101018);
+    background: linear-gradient(135deg, #eff6ff, #e2e8f0);
 }
 .nx-card-media img {
     width: 100%;
@@ -103,27 +103,19 @@
     transition: transform 0.6s cubic-bezier(0.25, 0.46, 0.45, 0.94);
 }
 .nx-service-card:hover .nx-card-media img { transform: scale(1.07); }
-/* Keeps the category badge readable over a bright photo. */
-.nx-card-media::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(180deg, rgba(10, 10, 15, 0) 35%, rgba(10, 10, 15, 0.82) 100%);
-    pointer-events: none;
-}
 /* Shown when the image is missing or fails to load: still looks deliberate. */
 .nx-card-media.is-fallback {
     display: flex;
     align-items: center;
     justify-content: center;
-    background: linear-gradient(135deg, #1d1d29 0%, #12121a 55%, #241d0d 100%);
+    background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 55%, #e0e7ff 100%);
 }
 .nx-card-media.is-fallback::before {
     content: "\f0c2";
     font-family: "Font Awesome 6 Free";
     font-weight: 900;
     font-size: 2.6rem;
-    color: rgba(212, 160, 43, 0.5);
+    color: rgba(37, 99, 235, 0.45);
 }
 
 .nx-category-badge {
@@ -136,14 +128,14 @@
     gap: 6px;
     padding: 5px 12px;
     border-radius: 999px;
-    background: rgba(10, 10, 15, 0.72);
-    border: 1px solid rgba(212, 160, 43, 0.55);
-    color: var(--accent-gold-light);
+    background: rgba(255, 255, 255, 0.94);
+    border: 1px solid var(--accent-tint-border);
+    color: var(--accent-hover);
     font-size: 0.7rem;
     font-weight: 700;
     letter-spacing: 0.04em;
     text-transform: uppercase;
-    backdrop-filter: blur(6px);
+    box-shadow: var(--shadow-card);
 }
 
 .nx-card-body {
@@ -161,7 +153,7 @@
     margin: 0;
     transition: color 0.3s ease;
 }
-.nx-service-card:hover .nx-card-title { color: var(--accent-gold-light); }
+.nx-service-card:hover .nx-card-title { color: var(--accent-hover); }
 .nx-card-desc {
     font-size: 0.86rem;
     line-height: 1.65;
@@ -188,13 +180,13 @@
 .nx-price-value {
     font-size: 1.18rem;
     font-weight: 800;
-    color: var(--accent-gold);
+    color: var(--accent);
     white-space: nowrap;
 }
 .nx-price-value.is-quote {
     font-size: 1rem;
     letter-spacing: 0.02em;
-    color: var(--accent-gold-light);
+    color: var(--accent-hover);
 }
 /* Struck-through original price, only shown when an offer percentage applies. */
 .nx-price-old {
@@ -207,7 +199,7 @@
     color: var(--text-muted);
 }
 .nx-card-plan i {
-    color: rgba(212, 160, 43, 0.75);
+    color: rgba(37, 99, 235, 0.75);
     margin-right: 5px;
 }
 
@@ -221,7 +213,7 @@
     margin-bottom: 14px;
     border-radius: 10px;
     overflow: hidden;
-    background: linear-gradient(135deg, #1d1d29 0%, #12121a 55%, #241d0d 100%);
+    background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 55%, #e0e7ff 100%);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -233,11 +225,11 @@
     display: block;
 }
 .nx-client-media.is-fallback {
-    border: 1px dashed rgba(212, 160, 43, 0.35);
+    border: 1px dashed rgba(37, 99, 235, 0.35);
 }
 .nx-client-media.is-fallback i {
     font-size: 1.9rem;
-    color: rgba(212, 160, 43, 0.5);
+    color: rgba(37, 99, 235, 0.5);
 }
 .nx-client-category {
     display: inline-flex;
@@ -246,9 +238,9 @@
     margin-bottom: 10px;
     padding: 4px 11px;
     border-radius: 999px;
-    border: 1px solid rgba(212, 160, 43, 0.45);
-    background: rgba(212, 160, 43, 0.1);
-    color: var(--accent-gold-light);
+    border: 1px solid var(--accent-tint-border);
+    background: var(--accent-tint);
+    color: var(--accent-hover);
     font-size: 0.72rem;
     font-weight: 700;
     letter-spacing: 0.03em;
@@ -287,17 +279,17 @@
     flex-direction: column;
     height: min(76vh, 680px);
     background: var(--bg-card);
-    border: 1px solid rgba(212, 160, 43, 0.45);
+    border: 1px solid var(--border-subtle);
     border-radius: var(--radius-md);
     overflow: hidden;
-    box-shadow: 0 24px 70px rgba(0, 0, 0, 0.6);
+    box-shadow: var(--shadow-pop);
 }
 .nx-chat-head {
     display: flex;
     align-items: center;
     gap: 12px;
     padding: 16px 18px;
-    background: linear-gradient(135deg, rgba(212, 160, 43, 0.16), rgba(212, 160, 43, 0.03));
+    background: linear-gradient(135deg, var(--accent-tint), #ffffff);
     border-bottom: 1px solid var(--border-subtle);
 }
 .nx-chat-head-icon {
@@ -308,9 +300,8 @@
     height: 40px;
     flex: 0 0 40px;
     border-radius: 50%;
-    background: rgba(212, 160, 43, 0.16);
-    border: 1px solid rgba(212, 160, 43, 0.4);
-    color: var(--accent-gold);
+    background: var(--accent);
+    color: var(--text-inverse);
     font-size: 1rem;
 }
 .nx-chat-head-text { min-width: 0; }
@@ -340,7 +331,7 @@
     gap: 10px;
     padding: 18px;
     background:
-        radial-gradient(1200px 400px at 50% -10%, rgba(212, 160, 43, 0.07), transparent 70%),
+        radial-gradient(1200px 400px at 50% -10%, rgba(37, 99, 235, 0.07), transparent 70%),
         var(--bg-primary);
     scroll-behavior: smooth;
 }
@@ -364,7 +355,7 @@
     line-height: 1.7;
     max-width: 320px;
 }
-.nx-chat-empty i { display: block; font-size: 1.8rem; color: rgba(212, 160, 43, 0.45); margin-bottom: 10px; }
+.nx-chat-empty i { display: block; font-size: 1.8rem; color: rgba(37, 99, 235, 0.45); margin-bottom: 10px; }
 
 .nx-bubble {
     max-width: 78%;
@@ -380,17 +371,17 @@
     from { opacity: 0; transform: translateY(6px); }
     to   { opacity: 1; transform: translateY(0); }
 }
-/* Mine = gold, theirs = card. Kept generic so the same rule serves the
-   client modal and the admin thread. */
+/* Mine = accent blue, theirs = card. Kept generic so the same rule serves
+   the client modal and the admin thread. */
 .nx-bubble.is-mine {
     align-self: flex-end;
-    background: linear-gradient(135deg, var(--accent-gold), var(--accent-gold-dark));
-    color: #14140f;
+    background: linear-gradient(135deg, var(--accent), var(--accent-hover));
+    color: var(--text-inverse);
     border-bottom-right-radius: 4px;
 }
 .nx-bubble.is-theirs {
     align-self: flex-start;
-    background: var(--bg-card);
+    background: var(--bg-subtle);
     color: var(--text-primary);
     border: 1px solid var(--border-subtle);
     border-bottom-left-radius: 4px;
@@ -411,20 +402,22 @@
     margin-top: 8px;
     padding: 9px 12px;
     border-radius: 10px;
-    background: rgba(0, 0, 0, 0.22);
-    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: var(--bg-card);
+    border: 1px solid var(--border-medium);
     text-decoration: none;
     color: inherit;
     font-size: 0.8rem;
     font-weight: 600;
     transition: var(--transition);
 }
-.nx-bubble.is-theirs .nx-bubble-file {
-    background: var(--bg-secondary);
-    border-color: var(--border-medium);
+/* Inside the blue "mine" bubble the chip has to read as translucent white. */
+.nx-bubble.is-mine .nx-bubble-file {
+    background: rgba(255, 255, 255, 0.16);
+    border-color: rgba(255, 255, 255, 0.34);
 }
-.nx-bubble-file:hover { border-color: var(--accent-gold); transform: translateY(-1px); }
-.nx-bubble-file i { color: var(--accent-gold); font-size: 1rem; flex: 0 0 auto; }
+.nx-bubble-file:hover { border-color: var(--accent); transform: translateY(-1px); }
+.nx-bubble-file i { color: var(--accent); font-size: 1rem; flex: 0 0 auto; }
+.nx-bubble.is-mine .nx-bubble-file i { color: var(--text-inverse); }
 .nx-bubble-file span {
     overflow: hidden;
     text-overflow: ellipsis;
@@ -436,9 +429,10 @@
     max-height: 200px;
     border-radius: 10px;
     margin-top: 8px;
-    border: 1px solid rgba(255, 255, 255, 0.18);
+    border: 1px solid var(--border-subtle);
     object-fit: cover;
 }
+.nx-bubble.is-mine .nx-bubble-image { border-color: rgba(255, 255, 255, 0.34); }
 
 /* ---------- COMPOSER ---------- */
 .nx-chat-composer {
@@ -455,15 +449,15 @@
     padding: 11px 14px;
     border-radius: 10px;
     border: 1px solid var(--border-medium);
-    background: var(--bg-secondary);
+    background: var(--bg-subtle);
     color: var(--text-primary);
     font-family: inherit;
     font-size: 0.88rem;
 }
 .nx-chat-composer input[type="text"]:focus {
     outline: none;
-    border-color: var(--accent-gold);
-    box-shadow: 0 0 0 3px rgba(212, 160, 43, 0.15);
+    border-color: var(--accent);
+    box-shadow: var(--accent-ring);
 }
 .nx-attach-btn {
     display: inline-flex;
@@ -472,7 +466,7 @@
     padding: 10px 14px;
     border-radius: 10px;
     border: 1px solid var(--border-medium);
-    background: var(--bg-secondary);
+    background: var(--bg-card);
     color: var(--text-secondary);
     font-family: inherit;
     font-size: 0.82rem;
@@ -482,8 +476,8 @@
     white-space: nowrap;
 }
 .nx-attach-btn:hover {
-    color: var(--accent-gold);
-    border-color: var(--accent-gold);
+    color: var(--accent);
+    border-color: var(--accent);
     transform: translateY(-1px);
 }
 .nx-attach-btn:disabled { opacity: 0.55; cursor: not-allowed; transform: none; }
@@ -495,8 +489,8 @@
     padding: 11px 18px;
     border-radius: 10px;
     border: none;
-    background: linear-gradient(135deg, var(--accent-gold), var(--accent-gold-dark));
-    color: #14140f;
+    background: linear-gradient(135deg, var(--accent), var(--accent-hover));
+    color: var(--text-inverse);
     font-family: inherit;
     font-size: 0.85rem;
     font-weight: 700;
@@ -504,12 +498,12 @@
     transition: var(--transition);
     white-space: nowrap;
 }
-.nx-send-btn:hover { transform: translateY(-2px); box-shadow: 0 8px 22px rgba(212, 160, 43, 0.35); }
+.nx-send-btn:hover { transform: translateY(-2px); box-shadow: var(--accent-glow); }
 .nx-send-btn:disabled { opacity: 0.55; cursor: not-allowed; transform: none; box-shadow: none; }
 .nx-upload-status {
     padding: 0 14px 10px;
     font-size: 0.76rem;
-    color: var(--accent-gold-light);
+    color: var(--accent-hover);
     display: none;
 }
 .nx-upload-status.is-visible { display: block; }
@@ -518,21 +512,22 @@
 .nx-chat-notice {
     margin: 14px;
     padding: 14px 16px;
-    border-radius: 12px;
-    background: rgba(212, 160, 43, 0.09);
-    border: 1px solid rgba(212, 160, 43, 0.38);
+    border-radius: var(--radius-md);
+    background: var(--accent-tint);
+    border: 1px solid var(--accent-tint-border);
     color: var(--text-secondary);
     font-size: 0.82rem;
     line-height: 1.65;
 }
-.nx-chat-notice strong { color: var(--accent-gold-light); }
+.nx-chat-notice strong { color: var(--accent-hover); }
 .nx-chat-notice code {
     display: inline-block;
     margin-top: 6px;
     padding: 3px 8px;
     border-radius: 6px;
-    background: rgba(0, 0, 0, 0.35);
-    color: var(--accent-gold-light);
+    background: var(--bg-card);
+    border: 1px solid var(--border-subtle);
+    color: var(--accent-hover);
     font-size: 0.76rem;
     word-break: break-all;
 }
@@ -566,10 +561,10 @@
     cursor: pointer;
     transition: var(--transition);
 }
-.nx-livechat-item:hover { border-color: rgba(212, 160, 43, 0.5); transform: translateX(2px); }
+.nx-livechat-item:hover { border-color: var(--accent-tint-border); transform: translateX(2px); }
 .nx-livechat-item.active {
-    border-color: var(--accent-gold);
-    background: rgba(212, 160, 43, 0.08);
+    border-color: var(--accent);
+    background: var(--accent-tint);
 }
 .nx-livechat-avatar {
     display: inline-flex;
@@ -579,9 +574,9 @@
     height: 38px;
     flex: 0 0 38px;
     border-radius: 50%;
-    background: rgba(212, 160, 43, 0.16);
-    border: 1px solid rgba(212, 160, 43, 0.4);
-    color: var(--accent-gold);
+    background: var(--accent-tint);
+    border: 1px solid var(--accent-tint-border);
+    color: var(--accent);
     font-weight: 700;
     font-size: 0.85rem;
 }
@@ -598,8 +593,8 @@
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    background: var(--accent-gold);
-    box-shadow: 0 0 8px rgba(212, 160, 43, 0.9);
+    background: var(--accent);
+    box-shadow: 0 0 8px rgba(37, 99, 235, 0.9);
     flex: 0 0 8px;
 }
 .nx-livechat-email {
@@ -639,7 +634,7 @@
 .nx-livechat-placeholder i {
     display: block;
     font-size: 2rem;
-    color: rgba(212, 160, 43, 0.4);
+    color: rgba(37, 99, 235, 0.4);
     margin-bottom: 12px;
 }
 /* Header of the open conversation + the scrolling body inside the thread. */
@@ -649,7 +644,7 @@
     gap: 12px;
     padding: 14px 18px;
     border-bottom: 1px solid var(--border-subtle);
-    background: rgba(212, 160, 43, 0.05);
+    background: var(--accent-tint);
 }
 .nx-livechat-thread-title {
     display: flex;
@@ -681,18 +676,6 @@
 
 /* Admin service form: keeps the image preview from stretching the grid. */
 #serviceImagePreviewWrap img { max-height: 120px; object-fit: cover; }
-
-/* ---------- LIGHT MODE ---------- */
-body.light-mode .nx-service-card { box-shadow: 0 6px 22px rgba(0, 0, 0, 0.08); }
-body.light-mode .nx-service-card:hover { box-shadow: 0 18px 40px rgba(0, 0, 0, 0.14); }
-body.light-mode .nx-category-badge {
-    background: rgba(255, 255, 255, 0.92);
-    border-color: rgba(180, 132, 26, 0.55);
-    color: #8a6410;
-}
-body.light-mode .nx-service-chip.active { color: #ffffff; }
-body.light-mode .nx-bubble.is-mine { color: #ffffff; }
-body.light-mode .nx-chat-notice { color: #4a4a45; }
 
 /* ---------- RESPONSIVE ---------- */
 @media (max-width: 1080px) {

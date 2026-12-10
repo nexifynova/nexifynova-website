@@ -1,5 +1,5 @@
 // ============================================================
-// NEXIFY NOVA — PASSWORD RESET (client side)
+// NEXIFY NOVA â€” PASSWORD RESET (client side)
 // ------------------------------------------------------------
 // Part 1: "Forgot Password?" form inside the admin sign-in modal.
 //         POST /api/request-password-reset -> Resend mail.
@@ -48,7 +48,7 @@
     }
 
     // ------------------------------------------------------------
-    // PART 1 — "Forgot Password?" form (admin sign-in modal)
+    // PART 1 â€” "Forgot Password?" form (admin sign-in modal)
     // ------------------------------------------------------------
     function initForgotForm() {
         var form = document.getElementById('forgotPasswordForm');
@@ -84,7 +84,7 @@
             }
 
             if (submitBtn) { submitBtn.disabled = true; submitBtn.innerHTML = 'Sending...'; }
-            setStatus(statusEl, 'Sending your reset link…', 'info');
+            setStatus(statusEl, 'Sending your reset linkâ€¦', 'info');
 
             try {
                 var response = await fetch('/api/request-password-reset', {
@@ -137,7 +137,7 @@
     };
 
     // ------------------------------------------------------------
-    // PART 2 — /reset-password page
+    // PART 2 â€” /reset-password page
     // ------------------------------------------------------------
     function initResetPage() {
         var form = document.getElementById('resetPasswordForm');
@@ -238,7 +238,7 @@
             }
 
             if (submitBtn) { submitBtn.disabled = true; submitBtn.innerHTML = 'Updating...'; }
-            setStatus(statusEl, 'Updating your password…', 'info');
+            setStatus(statusEl, 'Updating your passwordâ€¦', 'info');
 
             try {
                 var update = await window.supabaseClient.auth.updateUser({ password: password });
@@ -246,7 +246,7 @@
                     setStatus(statusEl, update.error.message, 'error');
                     return;
                 }
-                setStatus(statusEl, 'Password updated. Redirecting you to the admin sign-in page…', 'success');
+                setStatus(statusEl, 'Password updated. Redirecting you to the admin sign-in pageâ€¦', 'success');
                 form.reset();
                 if (formWrap) formWrap.style.display = 'none';
                 try { await window.supabaseClient.auth.signOut(); } catch (e) {}
@@ -261,15 +261,15 @@
     }
 
     // ------------------------------------------------------------
-    // PART 3 — Success notice after the redirect back to /admin
+    // PART 3 â€” Success notice after the redirect back to /admin
     // ------------------------------------------------------------
     function initPostResetNotice() {
         var params = new URLSearchParams(window.location.search);
         if (params.get('password_reset') !== '1') return;
         var notice = document.getElementById('loginError');
         if (!notice) return;
-        notice.textContent = '✅ Password updated successfully. Please sign in with your new password.';
-        notice.style.color = '#81c784';
+        notice.textContent = 'âœ… Password updated successfully. Please sign in with your new password.';
+        notice.style.color = 'var(--success)';
         notice.style.background = 'rgba(46,125,50,0.15)';
         notice.style.display = 'block';
         setTimeout(function () { notice.style.display = 'none'; }, 9000);
