@@ -1,0 +1,719 @@
+/* ============================================================
+   css/services-chat.css
+   ------------------------------------------------------------
+   Homepage "Our Services" showcase, the project chat modal and
+   the admin "Live Chats" pane.
+
+   Every class is nx- prefixed on purpose: css/style.css already
+   owns .service-card / .services-grid for the old icon cards, and
+   css/pages.css owns .admin-tabs, so reusing those names would
+   silently restyle other screens.
+   ============================================================ */
+
+/* ---------- HOMEPAGE: FILTER BAR ---------- */
+.nx-services-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    justify-content: center;
+    margin: 26px 0 32px;
+}
+.nx-service-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 20px;
+    border-radius: 999px;
+    border: 1px solid var(--border-medium);
+    background: var(--bg-card);
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: 0.86rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: var(--transition);
+    white-space: nowrap;
+}
+.nx-service-chip:hover {
+    color: var(--text-primary);
+    border-color: rgba(212, 160, 43, 0.55);
+    transform: translateY(-2px);
+}
+.nx-service-chip.active {
+    background: linear-gradient(135deg, var(--accent-gold), var(--accent-gold-dark));
+    border-color: var(--accent-gold);
+    color: #14140f;
+    box-shadow: 0 6px 22px rgba(212, 160, 43, 0.35);
+}
+.nx-service-chip .nx-chip-count {
+    font-size: 0.72rem;
+    font-weight: 700;
+    opacity: 0.75;
+}
+
+/* ---------- HOMEPAGE: CARD GRID ---------- */
+.nx-services-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+    gap: 26px;
+}
+
+.nx-service-card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-card);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    overflow: hidden;
+    transition: transform 0.35s cubic-bezier(0.25, 0.46, 0.45, 0.94),
+                border-color 0.35s ease, box-shadow 0.35s ease;
+    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.28);
+}
+/* The gold edge that lights up on hover. */
+.nx-service-card::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    box-shadow: inset 0 0 0 1px transparent;
+    transition: box-shadow 0.35s ease;
+}
+.nx-service-card:hover {
+    transform: translateY(-8px);
+    border-color: rgba(212, 160, 43, 0.6);
+    box-shadow: 0 20px 48px rgba(0, 0, 0, 0.5), 0 0 40px rgba(212, 160, 43, 0.16);
+}
+.nx-service-card:hover::after {
+    box-shadow: inset 0 0 0 1px rgba(212, 160, 43, 0.45);
+}
+
+.nx-card-media {
+    position: relative;
+    aspect-ratio: 16 / 10;
+    overflow: hidden;
+    background: linear-gradient(135deg, #1c1c26, #101018);
+}
+.nx-card-media img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+    transition: transform 0.6s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+}
+.nx-service-card:hover .nx-card-media img { transform: scale(1.07); }
+/* Keeps the category badge readable over a bright photo. */
+.nx-card-media::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(180deg, rgba(10, 10, 15, 0) 35%, rgba(10, 10, 15, 0.82) 100%);
+    pointer-events: none;
+}
+/* Shown when the image is missing or fails to load: still looks deliberate. */
+.nx-card-media.is-fallback {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: linear-gradient(135deg, #1d1d29 0%, #12121a 55%, #241d0d 100%);
+}
+.nx-card-media.is-fallback::before {
+    content: "\f0c2";
+    font-family: "Font Awesome 6 Free";
+    font-weight: 900;
+    font-size: 2.6rem;
+    color: rgba(212, 160, 43, 0.5);
+}
+
+.nx-category-badge {
+    position: absolute;
+    top: 14px;
+    left: 14px;
+    z-index: 2;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 12px;
+    border-radius: 999px;
+    background: rgba(10, 10, 15, 0.72);
+    border: 1px solid rgba(212, 160, 43, 0.55);
+    color: var(--accent-gold-light);
+    font-size: 0.7rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    backdrop-filter: blur(6px);
+}
+
+.nx-card-body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 20px 20px 22px;
+    flex: 1;
+}
+.nx-card-title {
+    font-size: 1.12rem;
+    font-weight: 700;
+    line-height: 1.35;
+    color: var(--text-primary);
+    margin: 0;
+    transition: color 0.3s ease;
+}
+.nx-service-card:hover .nx-card-title { color: var(--accent-gold-light); }
+.nx-card-desc {
+    font-size: 0.86rem;
+    line-height: 1.65;
+    color: var(--text-secondary);
+    margin: 0;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+.nx-card-price {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    margin-top: auto;
+    padding-top: 6px;
+}
+.nx-price-label {
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-muted);
+}
+.nx-price-value {
+    font-size: 1.18rem;
+    font-weight: 800;
+    color: var(--accent-gold);
+    white-space: nowrap;
+}
+.nx-price-value.is-quote {
+    font-size: 1rem;
+    letter-spacing: 0.02em;
+    color: var(--accent-gold-light);
+}
+/* Struck-through original price, only shown when an offer percentage applies. */
+.nx-price-old {
+    font-size: 0.8rem;
+    color: var(--text-muted);
+}
+.nx-card-plan {
+    margin: 0;
+    font-size: 0.76rem;
+    color: var(--text-muted);
+}
+.nx-card-plan i {
+    color: rgba(212, 160, 43, 0.75);
+    margin-right: 5px;
+}
+
+/* ---------- CLIENT DASHBOARD SERVICE CARDS ---------- */
+/* Photo strip inside the existing .client-service-card, so both the homepage
+   and the client dashboard show the same service image. */
+.nx-client-media {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 7;
+    margin-bottom: 14px;
+    border-radius: 10px;
+    overflow: hidden;
+    background: linear-gradient(135deg, #1d1d29 0%, #12121a 55%, #241d0d 100%);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.nx-client-media img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+.nx-client-media.is-fallback {
+    border: 1px dashed rgba(212, 160, 43, 0.35);
+}
+.nx-client-media.is-fallback i {
+    font-size: 1.9rem;
+    color: rgba(212, 160, 43, 0.5);
+}
+.nx-client-category {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 10px;
+    padding: 4px 11px;
+    border-radius: 999px;
+    border: 1px solid rgba(212, 160, 43, 0.45);
+    background: rgba(212, 160, 43, 0.1);
+    color: var(--accent-gold-light);
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+}
+.nx-card-actions {
+    display: flex;
+    gap: 10px;
+    margin-top: 4px;
+}
+.nx-card-actions .btn {
+    flex: 1;
+    justify-content: center;
+    font-size: 0.85rem;
+    padding: 10px 14px;
+    white-space: nowrap;
+}
+.nx-services-empty {
+    grid-column: 1 / -1;
+    text-align: center;
+    padding: 40px 20px;
+    color: var(--text-muted);
+    font-size: 0.9rem;
+}
+.nx-services-note {
+    grid-column: 1 / -1;
+    text-align: center;
+    font-size: 0.82rem;
+    color: var(--text-muted);
+    margin-top: 4px;
+}
+
+/* ---------- PROJECT CHAT MODAL ---------- */
+.nx-chat-shell {
+    display: flex;
+    flex-direction: column;
+    height: min(76vh, 680px);
+    background: var(--bg-card);
+    border: 1px solid rgba(212, 160, 43, 0.45);
+    border-radius: var(--radius-md);
+    overflow: hidden;
+    box-shadow: 0 24px 70px rgba(0, 0, 0, 0.6);
+}
+.nx-chat-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 16px 18px;
+    background: linear-gradient(135deg, rgba(212, 160, 43, 0.16), rgba(212, 160, 43, 0.03));
+    border-bottom: 1px solid var(--border-subtle);
+}
+.nx-chat-head-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    flex: 0 0 40px;
+    border-radius: 50%;
+    background: rgba(212, 160, 43, 0.16);
+    border: 1px solid rgba(212, 160, 43, 0.4);
+    color: var(--accent-gold);
+    font-size: 1rem;
+}
+.nx-chat-head-text { min-width: 0; }
+.nx-chat-head-text h3 {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.nx-chat-head-text p {
+    margin: 2px 0 0;
+    font-size: 0.76rem;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.nx-chat-body {
+    flex: 1;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 18px;
+    background:
+        radial-gradient(1200px 400px at 50% -10%, rgba(212, 160, 43, 0.07), transparent 70%),
+        var(--bg-primary);
+    scroll-behavior: smooth;
+}
+.nx-chat-day {
+    align-self: center;
+    font-size: 0.7rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--text-muted);
+    background: var(--bg-card);
+    border: 1px solid var(--border-subtle);
+    border-radius: 999px;
+    padding: 3px 12px;
+    margin: 6px 0;
+}
+.nx-chat-empty {
+    margin: auto;
+    text-align: center;
+    color: var(--text-muted);
+    font-size: 0.86rem;
+    line-height: 1.7;
+    max-width: 320px;
+}
+.nx-chat-empty i { display: block; font-size: 1.8rem; color: rgba(212, 160, 43, 0.45); margin-bottom: 10px; }
+
+.nx-bubble {
+    max-width: 78%;
+    padding: 10px 14px;
+    border-radius: 14px;
+    font-size: 0.88rem;
+    line-height: 1.6;
+    word-break: break-word;
+    white-space: pre-wrap;
+    animation: nxBubbleIn 0.22s ease both;
+}
+@keyframes nxBubbleIn {
+    from { opacity: 0; transform: translateY(6px); }
+    to   { opacity: 1; transform: translateY(0); }
+}
+/* Mine = gold, theirs = card. Kept generic so the same rule serves the
+   client modal and the admin thread. */
+.nx-bubble.is-mine {
+    align-self: flex-end;
+    background: linear-gradient(135deg, var(--accent-gold), var(--accent-gold-dark));
+    color: #14140f;
+    border-bottom-right-radius: 4px;
+}
+.nx-bubble.is-theirs {
+    align-self: flex-start;
+    background: var(--bg-card);
+    color: var(--text-primary);
+    border: 1px solid var(--border-subtle);
+    border-bottom-left-radius: 4px;
+}
+.nx-bubble-meta {
+    display: block;
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    opacity: 0.72;
+    margin-bottom: 4px;
+}
+.nx-bubble-file {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 8px;
+    padding: 9px 12px;
+    border-radius: 10px;
+    background: rgba(0, 0, 0, 0.22);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    text-decoration: none;
+    color: inherit;
+    font-size: 0.8rem;
+    font-weight: 600;
+    transition: var(--transition);
+}
+.nx-bubble.is-theirs .nx-bubble-file {
+    background: var(--bg-secondary);
+    border-color: var(--border-medium);
+}
+.nx-bubble-file:hover { border-color: var(--accent-gold); transform: translateY(-1px); }
+.nx-bubble-file i { color: var(--accent-gold); font-size: 1rem; flex: 0 0 auto; }
+.nx-bubble-file span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.nx-bubble-image {
+    display: block;
+    max-width: 240px;
+    max-height: 200px;
+    border-radius: 10px;
+    margin-top: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    object-fit: cover;
+}
+
+/* ---------- COMPOSER ---------- */
+.nx-chat-composer {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 12px 14px;
+    border-top: 1px solid var(--border-subtle);
+    background: var(--bg-card);
+}
+.nx-chat-composer input[type="text"] {
+    flex: 1;
+    min-width: 0;
+    padding: 11px 14px;
+    border-radius: 10px;
+    border: 1px solid var(--border-medium);
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: 0.88rem;
+}
+.nx-chat-composer input[type="text"]:focus {
+    outline: none;
+    border-color: var(--accent-gold);
+    box-shadow: 0 0 0 3px rgba(212, 160, 43, 0.15);
+}
+.nx-attach-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 10px 14px;
+    border-radius: 10px;
+    border: 1px solid var(--border-medium);
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: 0.82rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: var(--transition);
+    white-space: nowrap;
+}
+.nx-attach-btn:hover {
+    color: var(--accent-gold);
+    border-color: var(--accent-gold);
+    transform: translateY(-1px);
+}
+.nx-attach-btn:disabled { opacity: 0.55; cursor: not-allowed; transform: none; }
+.nx-send-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    padding: 11px 18px;
+    border-radius: 10px;
+    border: none;
+    background: linear-gradient(135deg, var(--accent-gold), var(--accent-gold-dark));
+    color: #14140f;
+    font-family: inherit;
+    font-size: 0.85rem;
+    font-weight: 700;
+    cursor: pointer;
+    transition: var(--transition);
+    white-space: nowrap;
+}
+.nx-send-btn:hover { transform: translateY(-2px); box-shadow: 0 8px 22px rgba(212, 160, 43, 0.35); }
+.nx-send-btn:disabled { opacity: 0.55; cursor: not-allowed; transform: none; box-shadow: none; }
+.nx-upload-status {
+    padding: 0 14px 10px;
+    font-size: 0.76rem;
+    color: var(--accent-gold-light);
+    display: none;
+}
+.nx-upload-status.is-visible { display: block; }
+
+/* Shown when the chat tables/buckets have not been migrated yet. */
+.nx-chat-notice {
+    margin: 14px;
+    padding: 14px 16px;
+    border-radius: 12px;
+    background: rgba(212, 160, 43, 0.09);
+    border: 1px solid rgba(212, 160, 43, 0.38);
+    color: var(--text-secondary);
+    font-size: 0.82rem;
+    line-height: 1.65;
+}
+.nx-chat-notice strong { color: var(--accent-gold-light); }
+.nx-chat-notice code {
+    display: inline-block;
+    margin-top: 6px;
+    padding: 3px 8px;
+    border-radius: 6px;
+    background: rgba(0, 0, 0, 0.35);
+    color: var(--accent-gold-light);
+    font-size: 0.76rem;
+    word-break: break-all;
+}
+/* ---------- ADMIN: LIVE CHATS ---------- */
+.nx-livechat {
+    display: grid;
+    grid-template-columns: 320px 1fr;
+    gap: 18px;
+    min-height: 520px;
+}
+.nx-livechat-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-height: 620px;
+    overflow-y: auto;
+    padding-right: 4px;
+}
+.nx-livechat-item {
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+    width: 100%;
+    text-align: left;
+    padding: 12px 14px;
+    border-radius: 12px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-card);
+    color: var(--text-primary);
+    font-family: inherit;
+    cursor: pointer;
+    transition: var(--transition);
+}
+.nx-livechat-item:hover { border-color: rgba(212, 160, 43, 0.5); transform: translateX(2px); }
+.nx-livechat-item.active {
+    border-color: var(--accent-gold);
+    background: rgba(212, 160, 43, 0.08);
+}
+.nx-livechat-avatar {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 38px;
+    height: 38px;
+    flex: 0 0 38px;
+    border-radius: 50%;
+    background: rgba(212, 160, 43, 0.16);
+    border: 1px solid rgba(212, 160, 43, 0.4);
+    color: var(--accent-gold);
+    font-weight: 700;
+    font-size: 0.85rem;
+}
+.nx-livechat-item-text { min-width: 0; flex: 1; }
+.nx-livechat-name {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.88rem;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+.nx-livechat-name .nx-unread-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--accent-gold);
+    box-shadow: 0 0 8px rgba(212, 160, 43, 0.9);
+    flex: 0 0 8px;
+}
+.nx-livechat-email {
+    font-size: 0.74rem;
+    color: var(--text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.nx-livechat-preview {
+    margin-top: 4px;
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.nx-livechat-time { font-size: 0.7rem; color: var(--text-muted); white-space: nowrap; }
+
+.nx-livechat-thread {
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-card);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    overflow: hidden;
+    min-height: 520px;
+}
+.nx-livechat-placeholder {
+    margin: auto;
+    text-align: center;
+    padding: 40px 20px;
+    color: var(--text-muted);
+    font-size: 0.88rem;
+    line-height: 1.7;
+}
+.nx-livechat-placeholder i {
+    display: block;
+    font-size: 2rem;
+    color: rgba(212, 160, 43, 0.4);
+    margin-bottom: 12px;
+}
+/* Header of the open conversation + the scrolling body inside the thread. */
+.nx-livechat-thread-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 14px 18px;
+    border-bottom: 1px solid var(--border-subtle);
+    background: rgba(212, 160, 43, 0.05);
+}
+.nx-livechat-thread-title {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+.nx-livechat-thread-title strong {
+    font-size: 0.95rem;
+    color: var(--text-primary);
+}
+.nx-livechat-thread-title span {
+    font-size: 0.76rem;
+    color: var(--text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.nx-livechat-thread .nx-chat-body {
+    flex: 1;
+    max-height: none;
+    border-radius: 0;
+    background: transparent;
+}
+.nx-livechat-thread .nx-chat-composer {
+    border-top: 1px solid var(--border-subtle);
+    border-radius: 0;
+}
+
+/* Admin service form: keeps the image preview from stretching the grid. */
+#serviceImagePreviewWrap img { max-height: 120px; object-fit: cover; }
+
+/* ---------- LIGHT MODE ---------- */
+body.light-mode .nx-service-card { box-shadow: 0 6px 22px rgba(0, 0, 0, 0.08); }
+body.light-mode .nx-service-card:hover { box-shadow: 0 18px 40px rgba(0, 0, 0, 0.14); }
+body.light-mode .nx-category-badge {
+    background: rgba(255, 255, 255, 0.92);
+    border-color: rgba(180, 132, 26, 0.55);
+    color: #8a6410;
+}
+body.light-mode .nx-service-chip.active { color: #ffffff; }
+body.light-mode .nx-bubble.is-mine { color: #ffffff; }
+body.light-mode .nx-chat-notice { color: #4a4a45; }
+
+/* ---------- RESPONSIVE ---------- */
+@media (max-width: 1080px) {
+    .nx-livechat { grid-template-columns: 260px 1fr; }
+}
+@media (max-width: 900px) {
+    .nx-livechat { grid-template-columns: 1fr; }
+    .nx-livechat-list { max-height: 300px; }
+    .nx-livechat-thread { min-height: 420px; }
+}
+@media (max-width: 640px) {
+    .nx-services-grid { grid-template-columns: 1fr; gap: 20px; }
+    .nx-services-toolbar { gap: 8px; }
+    .nx-service-chip { padding: 8px 15px; font-size: 0.8rem; }
+    .nx-chat-shell { height: min(82vh, 620px); }
+    .nx-bubble { max-width: 88%; }
+    .nx-card-actions { flex-direction: column; }
+    .nx-chat-composer { flex-wrap: wrap; }
+    .nx-chat-composer input[type="text"] { flex: 1 1 100%; order: -1; }
+    .nx-attach-btn, .nx-send-btn { flex: 1; justify-content: center; }
+}
+
+
+

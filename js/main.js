@@ -2043,6 +2043,16 @@ async function loadClientServices() {
         const plans = clientPlansByService[service.id] || [];
         const badgeText = offer ? (offer.discount_text || offer.title || 'Special offer') : '';
 
+        // Card photo + category pill (both optional: an un-migrated project
+        // simply renders the card without them).
+        const imageUrl = /^https?:\/\//i.test(String(service.image_url || '')) ? service.image_url : '';
+        const media = imageUrl
+            ? `<div class="nx-client-media"><img src="${escapeClientHtml(imageUrl)}" alt="${escapeClientHtml(service.name || 'Service')}" loading="lazy" /></div>`
+            : `<div class="nx-client-media is-fallback"><i class="fas fa-cloud"></i></div>`;
+        const categoryPill = service.category
+            ? `<span class="nx-client-category"><i class="fas fa-tag"></i> ${escapeClientHtml(service.category)}</span>`
+            : '';
+
         const badge = offer
             ? `<span class="offer-badge"><i class="fas fa-tag"></i> ${escapeClientHtml(badgeText)}</span>`
             : '';
@@ -2078,19 +2088,50 @@ async function loadClientServices() {
 
         return `
             <div class="client-service-card">
+                ${media}
                 ${badge}
                 <h3>${escapeClientHtml(service.name || 'Service')}</h3>
+                ${categoryPill}
                 <p class="service-desc">${escapeClientHtml(service.description || 'Contact us for the full scope of this service.')}</p>
                 ${priceRow}
                 ${installmentNote}
                 <div class="service-card-actions">
                     <button type="button" class="btn btn-outline" onclick="openServiceOffer('${escapeClientHtml(service.id)}')"><i class="fas fa-tags"></i> View Offer Details</button>
                     <button type="button" class="btn btn-primary" onclick="openInquiryForm('${escapeClientHtml(service.id)}')"><i class="fas fa-paper-plane"></i> Inquire / Order Now</button>
+                    <button type="button" class="btn btn-outline" data-chat-service="${escapeClientHtml(service.id)}" data-chat-service-name="${escapeClientHtml(service.name || '')}"><i class="fas fa-comments"></i> Chat With Us</button>
                 </div>
             </div>`;
     }).join('');
 }
 window.loadClientServices = loadClientServices;
+
+// Delegated once: the "Chat With Us" button on each card opens the project chat
+// without any inline handler or user text inside an attribute. The error
+// listener (capture, because 'error' does not bubble) swaps a broken photo for
+// the fallback tile.
+(function wireClientServiceCardActions() {
+    const grid = document.getElementById('clientServicesGrid');
+    if (!grid) return;
+
+    grid.addEventListener('click', (event) => {
+        const btn = event.target && event.target.closest ? event.target.closest('[data-chat-service]') : null;
+        if (!btn) return;
+        if (typeof window.openProjectChat === 'function') {
+            const name = btn.getAttribute('data-chat-service-name') || '';
+            window.openProjectChat(btn.getAttribute('data-chat-service'), name);
+        }
+    });
+
+    grid.addEventListener('error', (event) => {
+        const img = event.target;
+        if (!img || img.tagName !== 'IMG') return;
+        const media = img.parentNode;
+        if (!media || !media.classList || !media.classList.contains('nx-client-media')) return;
+        media.classList.add('is-fallback');
+        img.remove();
+    }, true);
+})();
+
 
 async function loadClientInquiries() {
     const list = document.getElementById('clientInquiriesList');

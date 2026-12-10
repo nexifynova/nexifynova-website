@@ -12,6 +12,7 @@
     
     <link rel="stylesheet" href="css/style.css" />
     <link rel="stylesheet" href="css/pages.css" />
+    <link rel="stylesheet" href="css/services-chat.css" />
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 
     <script>
@@ -179,16 +180,16 @@
 
     <section class="services" id="services">
         <div class="container">
-            <h2 class="section-title">What We <span>Offer</span></h2>
-            <p class="section-desc">Complete digital solutions to streamline your business operations.</p>
+            <h2 class="section-title">Our <span>Services</span></h2>
+            <p class="section-desc">Pick the service you need, chat with us about the scope, and get a quote built for your business.</p>
             <div class="section-divider"></div>
-            <div class="services-grid">
-                <div class="service-card fade-in"><span class="icon"><i class="fas fa-store"></i></span><h3>Business Digitalization</h3><p>Transform your traditional business into a fully digital, paperless operation.</p></div>
-                <div class="service-card fade-in"><span class="icon"><i class="fas fa-chart-line"></i></span><h3>Business Management</h3><p>End-to-end management of sales, purchases, accounts, and cash flow.</p></div>
-                <div class="service-card fade-in"><span class="icon"><i class="fas fa-boxes"></i></span><h3>Inventory Management</h3><p>Real-time tracking of stock, suppliers, and inventory with smart alerts.</p></div>
-                <div class="service-card fade-in"><span class="icon"><i class="fas fa-credit-card"></i></span><h3>Cash Flow Management</h3><p>Monitor income, expenses, and profit with full transparency.</p></div>
-                <div class="service-card fade-in"><span class="icon"><i class="fas fa-mobile-alt"></i></span><h3>Custom Web & Mobile Apps</h3><p>Tailor-made apps that fit your business needs perfectly.</p></div>
-                <div class="service-card fade-in"><span class="icon"><i class="fas fa-headset"></i></span><h3>24/7 Support & Training</h3><p>We don't just build — we train and support your team.</p></div>
+
+            <!-- Category filter chips. Filled in by js/home-services.js from the
+                 categories that actually exist on the active services. -->
+            <div class="nx-services-toolbar" id="homeServiceFilters"></div>
+
+            <div class="nx-services-grid" id="homeServicesGrid">
+                <p class="nx-services-empty">Loading our services…</p>
             </div>
         </div>
     </section>
@@ -755,6 +756,45 @@
         </div>
     </div>
 
+    <!-- PROJECT CHAT MODAL (client <-> admin, real-time, file sharing) -->
+    <div id="projectChatModal" class="page-modal" style="background: rgba(0,0,0,0.88); z-index: 9999;">
+        <button class="modal-close-btn" onclick="closeProjectChat()">&times;</button>
+        <div class="modal-page-content" style="max-width: 660px; padding-top: 72px;">
+            <div class="nx-chat-shell">
+                <div class="nx-chat-head">
+                    <span class="nx-chat-head-icon"><i class="fas fa-comments"></i></span>
+                    <div class="nx-chat-head-text">
+                        <h3 id="projectChatTitle">Talk To Us</h3>
+                        <p id="projectChatSubtitle">Real-time chat with the Nexify Nova team</p>
+                    </div>
+                    <button type="button" class="icon-btn" title="Reload messages" onclick="loadProjectChatMessages(true)" style="margin-left:auto;">
+                        <i class="fas fa-rotate"></i>
+                    </button>
+                </div>
+
+                <div class="nx-chat-body" id="projectChatBody">
+                    <p class="nx-chat-empty"><i class="fas fa-comment-dots"></i>Loading this conversation…</p>
+                </div>
+
+                <div class="nx-upload-status" id="projectChatUploadStatus"></div>
+
+                <div class="nx-chat-composer">
+                    <input type="file" id="projectChatFileInput" style="display:none;"
+                           accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.zip" onchange="handleProjectChatFile(this)" />
+                    <button type="button" class="nx-attach-btn" id="projectChatAttachBtn"
+                            onclick="document.getElementById('projectChatFileInput').click()">
+                        <i class="fas fa-paperclip"></i> Attach File
+                    </button>
+                    <input type="text" id="projectChatInput" autocomplete="off" placeholder="Type your message…"
+                           onkeydown="if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); sendProjectChatMessage(); }" />
+                    <button type="button" class="nx-send-btn" id="projectChatSendBtn" onclick="sendProjectChatMessage()">
+                        <i class="fas fa-paper-plane"></i> Send
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <!-- ADMIN PAGE (Main) -->
     <div id="adminPage" class="page-modal">
         <button class="modal-close-btn" onclick="closePageModal('adminPage'); logoutAdmin();">&times;</button>
@@ -832,6 +872,7 @@
                 <button onclick="switchTab('orders')">📦 Confirmed Orders</button>
                 <button onclick="switchTab('revenue')">💰 Revenue</button>
                 <button onclick="switchTab('slip')">🧾 Generate Slip</button>
+                <button onclick="switchTab('livechats')">💬 Live Chats</button>
 
             </div>
 
@@ -970,6 +1011,33 @@
                         <div class="admin-form-grid">
                             <div class="form-group"><label for="serviceBasePrice">Base Price (PKR) *</label><input type="number" id="serviceBasePrice" min="0" step="0.01" required placeholder="e.g. 150000" /></div>
                             <div class="form-group"><label for="serviceOffer">Linked Offer</label><select id="serviceOffer"><option value="">— No offer —</option></select></div>
+                            <div class="form-group">
+                                <label for="serviceCategory">Category</label>
+                                <input type="text" id="serviceCategory" list="serviceCategoryOptions" placeholder="e.g. Web Development" />
+                                <datalist id="serviceCategoryOptions">
+                                    <option value="Web Development"></option>
+                                    <option value="Mobile Apps"></option>
+                                    <option value="SEO"></option>
+                                    <option value="Digital Marketing"></option>
+                                    <option value="Video Editing"></option>
+                                    <option value="Design"></option>
+                                    <option value="Business Systems"></option>
+                                </datalist>
+                                <small style="display:block; margin-top:4px; font-size:0.76rem; color:var(--text-muted);">Clients filter by this on the homepage. Pick an existing one or type a new one.</small>
+                            </div>
+                        </div>
+                        <div class="form-group">
+                            <label for="serviceImageUrl">Service Image</label>
+                            <input type="url" id="serviceImageUrl" placeholder="https://… (leave empty for a default image)" oninput="previewServiceImage()" />
+                            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:8px;">
+                                <input type="file" id="serviceImageFile" accept="image/*" style="display:none;" onchange="handleServiceImageUpload(this)" />
+                                <button type="button" class="btn btn-outline btn-sm" id="serviceImageUploadBtn" onclick="document.getElementById('serviceImageFile').click()"><i class="fas fa-upload"></i> Upload</button>
+                                <button type="button" class="btn btn-outline btn-sm" onclick="document.getElementById('serviceImageUrl').value = ''; previewServiceImage();"><i class="fas fa-eraser"></i> Clear</button>
+                                <span id="serviceImageStatus" style="font-size:0.76rem; color:var(--text-muted);"></span>
+                            </div>
+                            <div id="serviceImagePreviewWrap" style="display:none; margin-top:10px;">
+                                <img id="serviceImagePreview" alt="Service image preview" style="max-width:170px; border-radius:10px; border:1px solid var(--border-medium);" />
+                            </div>
                         </div>
                         <label class="admin-check-row"><input type="checkbox" id="serviceDiscountAllPlans" /> <span>Apply the linked offer's discount to <strong>all installment plans</strong> as well (unticked = discount on the one-time price only)</span></label>
 
@@ -1008,6 +1076,26 @@
                 <h3 style="margin-bottom:15px;">All Offers</h3>
                 <div id="adminOffersTableWrap" class="admin-table-wrap"></div>
             </div>
+            <!-- LIVE CHATS TAB (real-time client chat with file sharing) -->
+            <div id="liveChatsTab" style="display:none;">
+                <div class="admin-project-form" style="border-style:solid;">
+                    <h3>💬 Live Chats</h3>
+                    <p style="font-size:0.85rem; color:var(--text-muted); margin-bottom:0;">Every conversation a client starts from the homepage or their dashboard. Messages arrive <strong>in real time</strong> — pick a client on the left, then reply or attach a file.</p>
+                </div>
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:15px;">
+                    <h3 style="margin:0;">Client Conversations</h3>
+                    <button type="button" class="btn btn-outline btn-sm" onclick="loadAdminLiveChats()"><i class="fas fa-rotate"></i> Refresh</button>
+                </div>
+                <div class="nx-livechat">
+                    <div class="nx-livechat-list" id="liveChatsList">
+                        <p class="admin-table-empty">Loading conversations…</p>
+                    </div>
+                    <div class="nx-livechat-thread" id="liveChatThread">
+                        <div class="nx-livechat-placeholder"><i class="fas fa-comments"></i>Select a client on the left to read the history and reply.</div>
+                    </div>
+                </div>
+            </div>
+
             <!-- ORDERS FROM OUTSIDER TAB (client inquiries, CRM phase 2) -->
             <div id="inquiriesTab" style="display:none;">
                 <div class="admin-project-form" style="border-style:solid;">
@@ -1551,6 +1639,11 @@
     <script src="js/site-settings.js"></script>
     <script src="js/main.js"></script>
     <script src="js/admin.js"></script>
+    <!-- Project chat (client <-> admin, files, realtime) and the homepage
+         service showcase. Both are IIFEs that only add window.* entry
+         points, so they can load after admin.js without name clashes. -->
+    <script src="js/chat.js"></script>
+    <script src="js/home-services.js"></script>
     <script src="js/social-proof.js"></script>
     <script src="js/password-reset.js"></script>
 </body>

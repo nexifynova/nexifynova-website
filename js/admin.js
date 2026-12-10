@@ -360,7 +360,8 @@ window.switchTab = function (tab) {
         'blogTab', 'projectsTab', 'jobsTab', 'employeesTab', 
         'messagesTab', 'clientsTab', 'applicationsTab', 
         'settingsTab', 'paymentsTab', 'servicesTab', 'offersTab',
-        'inquiriesTab', 'ordersTab', 'revenueTab', 'slipTab'
+        'inquiriesTab', 'ordersTab', 'revenueTab', 'slipTab',
+        'liveChatsTab'
     ];
     allTabIds.forEach(id => {
         const el = document.getElementById(id);
@@ -374,7 +375,8 @@ window.switchTab = function (tab) {
         settings: 'settingsTab', payments: 'paymentsTab',
         services: 'servicesTab', offers: 'offersTab',
         inquiries: 'inquiriesTab',
-        orders: 'ordersTab', revenue: 'revenueTab', slip: 'slipTab'
+        orders: 'ordersTab', revenue: 'revenueTab', slip: 'slipTab',
+        livechats: 'liveChatsTab'
     };
     const target = document.getElementById(map[tab]);
     if (target) target.style.display = 'block';
@@ -383,6 +385,9 @@ window.switchTab = function (tab) {
     if (tab === 'inquiries' && typeof loadAdminInquiries === 'function') loadAdminInquiries();
     if (tab === 'orders' && typeof loadAdminOrders === 'function') loadAdminOrders();
     if (tab === 'revenue' && typeof loadAdminRevenue === 'function') loadAdminRevenue();
+    // js/chat.js owns the live chat pane; it may have failed to load, so the
+    // tab must still open quietly without it.
+    if (tab === 'livechats' && typeof window.initAdminLiveChatsTab === 'function') window.initAdminLiveChatsTab();
 
     tabs.forEach(btn => {
         if (btn.getAttribute('onclick') && btn.getAttribute('onclick').includes(`'${tab}'`)) {
@@ -1998,8 +2003,16 @@ async function loadAdminServices() {
                     return `
                     <tr>
                         <td>
-                            <span class="cell-title">${escapeAdminHtml(s.name || 'Untitled service')}</span>
-                            ${s.description ? `<span class="cell-muted cell-desc" title="${escapeAdminHtml(s.description)}">${escapeAdminHtml(s.description)}</span>` : ''}
+                            <div style="display:flex; gap:10px; align-items:flex-start;">
+                                ${s.image_url
+                                    ? `<img src="${escapeAdminHtml(s.image_url)}" alt="" style="width:44px;height:44px;object-fit:cover;border-radius:8px;border:1px solid var(--border-subtle);flex:0 0 44px;" onerror="this.style.display='none'" />`
+                                    : `<span style="width:44px;height:44px;flex:0 0 44px;border-radius:8px;border:1px solid var(--border-subtle);display:inline-flex;align-items:center;justify-content:center;color:var(--text-muted);"><i class="fas fa-cloud"></i></span>`}
+                                <span style="min-width:0;">
+                                    <span class="cell-title">${escapeAdminHtml(s.name || 'Untitled service')}</span>
+                                    ${s.category ? `<br><span class="cell-muted">${escapeAdminHtml(s.category)}</span>` : ''}
+                                    ${s.description ? `<span class="cell-muted cell-desc" title="${escapeAdminHtml(s.description)}">${escapeAdminHtml(s.description)}</span>` : ''}
+                                </span>
+                            </div>
                         </td>
                         <td class="cell-price">${crmMoney(s.base_price)}</td>
                         <td>${offerCell}</td>
@@ -2019,6 +2032,106 @@ async function loadAdminServices() {
         </table>`;
 }
 
+/* ============================================================
+   SERVICES — CARD IMAGE
+   Schema: category + image_url on public.services
+   SQL:    supabase/migrations/20261215_services_media_and_project_chat.sql
+   ============================================================ */
+
+const SERVICE_MEDIA_MIGRATION_FILE = 'supabase/migrations/20261215_services_media_and_project_chat.sql';
+const SERVICE_IMAGE_BUCKET = 'service-images';
+const SERVICE_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+
+// A save that fails only because category / image_url do not exist yet is
+// retried without them, so an un-migrated project can still be managed.
+function isMissingServiceMediaColumn(error) {
+    if (!error) return false;
+    const message = String(error.message || '');
+    return /(category|image_url)/i.test(message) && /column|schema cache/i.test(message);
+}
+
+function setServiceImageStatus(text, isError) {
+    const el = document.getElementById('serviceImageStatus');
+    if (!el) return;
+    el.textContent = text || '';
+    el.style.color = isError ? '#f87171' : 'var(--text-muted)';
+}
+
+window.previewServiceImage = function () {
+    const input = document.getElementById('serviceImageUrl');
+    const wrap = document.getElementById('serviceImagePreviewWrap');
+    const img = document.getElementById('serviceImagePreview');
+    if (!wrap || !img) return;
+
+    const url = input ? String(input.value || '').trim() : '';
+    if (!/^https?:\/\//i.test(url)) {
+        wrap.style.display = 'none';
+        img.removeAttribute('src');
+        return;
+    }
+
+    wrap.style.display = 'block';
+    img.onerror = () => {
+        wrap.style.display = 'none';
+        setServiceImageStatus('That image URL could not be loaded — check the link.', true);
+    };
+    img.onload = () => setServiceImageStatus('', false);
+    img.src = url;
+};
+
+// Uploads to the public "service-images" bucket and drops the public URL into
+// the field, so the admin never has to leave the dashboard for a host.
+window.handleServiceImageUpload = async function (input) {
+    const file = input && input.files && input.files[0];
+    if (!file) return;
+
+    if (!/^image\//i.test(file.type || '')) {
+        setServiceImageStatus('Only image files (JPG, PNG, WebP…) can be uploaded.', true);
+        input.value = '';
+        return;
+    }
+    if (file.size > SERVICE_IMAGE_MAX_BYTES) {
+        setServiceImageStatus('That image is larger than 5 MB — compress it, or paste a hosted URL instead.', true);
+        input.value = '';
+        return;
+    }
+
+    const urlField = document.getElementById('serviceImageUrl');
+    const btn = document.getElementById('serviceImageUploadBtn');
+    const originalBtn = btn ? btn.innerHTML : '';
+    if (btn) { btn.disabled = true; btn.innerHTML = 'Uploading…'; }
+    setServiceImageStatus('Uploading…', false);
+
+    try {
+        const ext = (String(file.name || '').split('.').pop() || 'jpg')
+            .toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
+        const path = 'service-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8) + '.' + ext;
+        const { error } = await window.supabaseClient.storage
+            .from(SERVICE_IMAGE_BUCKET)
+            .upload(path, file, { cacheControl: '31536000', upsert: false, contentType: file.type });
+        if (error) throw error;
+
+        const { data: pub } = window.supabaseClient.storage.from(SERVICE_IMAGE_BUCKET).getPublicUrl(path);
+        const publicUrl = pub && pub.publicUrl ? pub.publicUrl : '';
+        if (!publicUrl) throw new Error('The upload finished but no public URL came back.');
+
+        if (urlField) urlField.value = publicUrl;
+        window.previewServiceImage();
+        setServiceImageStatus('Uploaded — save the service to keep it.', false);
+    } catch (err) {
+        const message = String((err && err.message) || err || '');
+        if (/bucket/i.test(message) || /not found/i.test(message)) {
+            setServiceImageStatus('The "' + SERVICE_IMAGE_BUCKET + '" bucket does not exist yet. Run '
+                + SERVICE_MEDIA_MIGRATION_FILE + '.', true);
+        } else {
+            setServiceImageStatus(message || 'Upload failed — you can paste an image URL instead.', true);
+        }
+    } finally {
+        if (btn) { btn.disabled = false; btn.innerHTML = originalBtn; }
+        input.value = '';
+    }
+};
+
 window.resetServiceForm = function () {
     const form = document.getElementById('serviceForm');
     if (form) form.reset();
@@ -2028,6 +2141,12 @@ window.resetServiceForm = function () {
     if (active) active.checked = true;
     const discountAll = document.getElementById('serviceDiscountAllPlans');
     if (discountAll) discountAll.checked = false;
+    const category = document.getElementById('serviceCategory');
+    if (category) category.value = '';
+    const imageUrl = document.getElementById('serviceImageUrl');
+    if (imageUrl) imageUrl.value = '';
+    if (typeof window.previewServiceImage === 'function') window.previewServiceImage();
+    setServiceImageStatus('', false);
     renderPlanRows([]);
     const heading = document.getElementById('serviceFormHeading');
     if (heading) heading.textContent = '➕ Add New Service';
@@ -2042,11 +2161,18 @@ if (serviceForm) {
         const originalText = btn ? btn.innerHTML : '';
         const editId = document.getElementById('serviceEditId').value;
         const priceValue = document.getElementById('serviceBasePrice').value;
+        // Category and image come from 20261215_services_media_and_project_chat.sql.
+        // The inputs are looked up defensively so an older cached index.html
+        // cannot break saving a service.
+        const categoryField = document.getElementById('serviceCategory');
+        const imageField = document.getElementById('serviceImageUrl');
         const payload = {
             name: document.getElementById('serviceName').value.trim(),
             description: document.getElementById('serviceDescription').value.trim() || null,
             base_price: priceValue === '' ? 0 : Number(priceValue),
             offer_id: document.getElementById('serviceOffer').value || null,
+            category: categoryField ? (categoryField.value.trim() || null) : null,
+            image_url: imageField ? (imageField.value.trim() || null) : null,
             discount_applies_to_all_plans: !!(document.getElementById('serviceDiscountAllPlans') || {}).checked,
             is_active: document.getElementById('serviceActive').checked
         };
@@ -2057,10 +2183,23 @@ if (serviceForm) {
         }
         if (btn) { btn.disabled = true; btn.innerHTML = 'Saving...'; }
         try {
-            const query = editId
-                ? window.supabaseClient.from('services').update(payload).eq('id', editId).select('id')
-                : window.supabaseClient.from('services').insert([payload]).select('id');
-            const { data, error } = await query;
+            const write = (body) => (editId
+                ? window.supabaseClient.from('services').update(body).eq('id', editId).select('id')
+                : window.supabaseClient.from('services').insert([body]).select('id'));
+
+            let { data, error } = await write(payload);
+            let mediaSkipped = false;
+            if (error && isMissingServiceMediaColumn(error)) {
+                // The migration has not been run yet: save everything else
+                // rather than refusing the whole edit.
+                const legacy = { ...payload };
+                delete legacy.category;
+                delete legacy.image_url;
+                const retry = await write(legacy);
+                data = retry.data;
+                error = retry.error;
+                mediaSkipped = !error;
+            }
             const failure = crmWriteError(error, data, 'services');
             if (failure) throw failure;
 
@@ -2070,6 +2209,10 @@ if (serviceForm) {
             if (serviceId) await saveServicePlans(serviceId, collectPlanRows());
 
             alert(editId ? '✅ Service updated!' : '✅ Service created!');
+            if (mediaSkipped) {
+                alert('The category and image were skipped because those columns do not exist yet.\n\n'
+                    + 'Run ' + SERVICE_MEDIA_MIGRATION_FILE + ' in the Supabase SQL Editor, then save again.');
+            }
             window.resetServiceForm();
             await loadAdminServices();
             loadAdminOffers(); // keep the offer dropdown in sync
@@ -2090,6 +2233,11 @@ window.editAdminService = function (id) {
     document.getElementById('serviceBasePrice').value =
         (service.base_price === null || service.base_price === undefined) ? '' : service.base_price;
     renderCrmOfferOptions(crmOffersCache, service.offer_id || null);
+    const categoryField = document.getElementById('serviceCategory');
+    if (categoryField) categoryField.value = service.category || '';
+    const imageField = document.getElementById('serviceImageUrl');
+    if (imageField) imageField.value = service.image_url || '';
+    if (typeof window.previewServiceImage === 'function') window.previewServiceImage();
     document.getElementById('serviceActive').checked = !!service.is_active;
     const discountAll = document.getElementById('serviceDiscountAllPlans');
     if (discountAll) discountAll.checked = service.discount_applies_to_all_plans === true;
